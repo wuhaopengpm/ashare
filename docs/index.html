@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#162f32">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex,nofollow">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'none'; object-src 'none'; form-action 'none'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; worker-src 'self'; connect-src 'self' https://qt.gtimg.cn https://*.eastmoney.com https://money.finance.sina.com.cn https://hq.sinajs.cn https://data.10jqka.com.cn https://www.szse.cn https://gu.qq.com https://proxy.finance.qq.com">
+<title>短线决策台 · 独立版</title>
+<link rel="icon" href="./static/live/mark.svg">
+<link rel="stylesheet" href="./static/live/style.css?v=2db546573318">
+<script defer src="./static/live/desk.js?v=fb5ea5bf6305"></script>
+</head>
+<body>
+<header>
+ <div class="shell bar">
+  <a href="#home" class="brand"><img src="./static/live/mark.svg" width="36" height="36" alt="">短线决策台</a>
+  <nav aria-label="主导航"><a href="#home">盘面总览</a><a href="#flow">热点与低位</a><a href="#tier">连板梯队</a><a href="#plan">研究计划</a><a href="#audit">策略验收</a><a href="#close">五栏复盘</a></nav>
+  <div class="tools">
+   <button id="when" data-action="timeline" title="选择历史快照"><span id="state">连接中</span><b id="time"></b></button>
+   <button class="icon" aria-label="查找股票" title="股票搜索" data-action="search"><svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="6.8"/><path d="m15 15 6 6"/></svg></button>
+   <button class="icon" aria-label="刷新" data-action="refresh"><svg viewBox="0 0 24 24"><path d="M20 10A8 8 0 1 0 19 16M20 4v6h-6"/></svg></button>
+  </div>
+ </div>
+</header>
+<div class="shell">
+ <div id="warning" role="status" hidden></div>
+ <div id="mobile-line"><strong>独立版 · 盘中前台每 20 秒刷新</strong><span id="mobile-source" role="status">正在核对行情与计划</span></div><div id="office"></div><div id="pulse"></div><main><section class="card pad empty">正在核对行情时间和冻结计划…</section></main>
+ <footer><button data-action="sources" id="status">等待行情</button><span>个人研究 · 不自动下单</span><span>公开只读</span></footer>
+</div>
+<dialog id="detail"><div class="top"><h2 id="title"></h2><button class="icon" aria-label="关闭" data-action="close">×</button></div><div id="body"></div></dialog>
+<div id="toast" role="status" hidden></div>
+</body>
+</html>
