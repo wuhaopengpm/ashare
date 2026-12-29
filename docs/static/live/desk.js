@@ -110,11 +110,11 @@ function ppRun(m){
   const payload={};
   if(ppRef!==m.ref)payload.ref=await ppRead('ref.json.gz',m.ref);
   const today=officeClock().slice(0,10);
-  if(ppPrior!==today+m.signal||payload.ref){
+  if(ppPrior!==today+m.latest||payload.ref){
    payload.prior=[m.card,m.prior].find(d=>d?.entry_date===today&&d?.publication_status==='verified')||null;
   }
   const z=await ppRpc('engine',payload,27000);
-  ppRef=m.ref;ppPrior=today+m.signal;
+  ppRef=m.ref;ppPrior=today+m.latest;
   return z;
  })().finally(()=>{ppLive=null});
  return ppLive;
@@ -125,13 +125,13 @@ function ppChoose(z){
   ppBanner('行情已直连 · 选股沿用核验收盘版 '+tm(saved.at));
   return ppRemember(saved);
  }
- if(z&&(!saved||z.at>=saved.at||z.date===saved.date&&!saved.closedVerified)){
+ if(z&&(!saved||z.at>=saved.at)){
   ppBanner('直连选股 '+ppAt(z.at).slice(5)+' · 沪深 '+z.coverage.active+' 只');
   return ppRemember(z);
  }
- const last=[Z,saved].filter(Boolean).sort((a,b)=>b.at.localeCompare(a.at))[0];
+ const last=[saved,Z].filter(Boolean).sort((a,b)=>b.at.localeCompare(a.at))[0];
  if(!last)throw Error(ppError||'暂无可核行情');
- ppBanner((ppError?'直连待核 · ':'')+(last.closedVerified?'收盘存档 ':'历史快照 ')+ppAt(last.at).slice(5));
+ ppBanner((ppError?'直连待核 · ':'')+(last.closedVerified?'收盘存档 ':'观察快照 ')+ppAt(last.at).slice(5));
  return ppRemember(last);
 }
 async function ppEngine(){
@@ -143,9 +143,9 @@ async function ppEngine(){
   try{
    await ppSaved(m);
    direct.then(({z,error})=>{
-    if(at||m!==ppIndex)return;
+    if(at||document.hidden||m!==ppIndex)return;
     ppSnapshot={z,error};
-    if(!document.hidden)load();
+    load();
    });
    return ppChoose(null);
   }catch{
