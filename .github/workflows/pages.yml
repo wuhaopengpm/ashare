@@ -26,6 +26,8 @@ jobs:
       - name: Check public market and research snapshots
         if: github.event_name != 'push'
         run: python3 sync.py --out docs
+      - name: Update monthly signal and price replay after close
+        run: python3 monthly.py
       - name: Build manifest and public HTTP probe copy
         run: |
           python3 manifest.py

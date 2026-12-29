@@ -26,6 +26,12 @@ def read_site(path):
 
 def restore():
     prev = json.loads(read_site('manifest.json'))
+    if prev.get('month'):
+        latest_month = read_site('month.json')
+        if digest(latest_month) != prev['month']:
+            raise ValueError('Inconsistent monthly report')
+        if json.loads(latest_month)['end'] > json.loads((DATA/'month.json').read_text())['end']:
+            (DATA/'month.json').write_bytes(latest_month)
     seed = json.loads(gzip.decompress((DATA/'latest.json.gz').read_bytes()))
     if seed['synced_at'] >= prev['synced_at']:
         return
@@ -39,6 +45,7 @@ def restore():
 
 def generate():
     result = {n:digest((DATA/(n+'.json.gz')).read_bytes()) for n in ['ref','latest']}
+    result['month'] = digest((DATA/'month.json').read_bytes())
     latest = json.loads(gzip.decompress((DATA/'latest.json.gz').read_bytes()))
     frame = latest['frame']
     def thin(d):

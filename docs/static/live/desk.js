@@ -940,7 +940,7 @@ async function refreshOffice(){
   const result=await request('operations');
   if(seq!==officeToken||at)return;
   const changed=!dailyOffice||result.receipt!==dailyOffice.receipt||result.revision!==dailyOffice.revision;
-  dailyOffice=result;officeUpdated=Date.now();drawCloud();
+  dailyOffice=result;officeUpdated=Date.now();drawCloud();if(route()==='audit')monthLoad();
   if(changed&&result.receipt&&Z?.date===result.day)connect();
  }catch{dailyOffice=null;drawCloud()}finally{officeBusy=false}
 }
@@ -972,6 +972,96 @@ window.addEventListener('offline',invalidateOffice);
 window.addEventListener('online',refreshOffice);
 document.addEventListener('visibilitychange',()=>{invalidateOffice();if(!document.hidden)refreshOffice()});
 window.addEventListener('hashchange',()=>{paintOffice();if(route()==='plan')refreshOffice()});
+// Read-only rolling cohort. A return from D close is a selection metric, never an execution.
+let monthData, monthLoading=false, monthHash='', monthRole='primary', monthFailed=false;
+const monthRoles={primary:'正式首选',backup:'正式备选',core:'情绪核心',watch:'研究观察',early:'先封稳',repair:'分歧修复'};
+const monthVersions={'emotion-flow-2026-11-26':'情绪资金版','relay-peers-2026-12-10':'同身位版','peer-decision-2026-12-15':'独立对照版'};
+const monthVeto={open:'开盘越界',price:'09:40 未达标',peers:'同线走弱',next:'下一笔越界',missing:'证据不全'};
+async function monthLoad(){
+ if(monthLoading||at||route()!=='audit')return;
+ monthLoading=true;
+ try{
+  const manifest=await ppManifest();
+  if(!manifest.month)throw Error();
+  if(monthData&&monthHash===manifest.month)return;
+  const data=await ppRead('month.json',manifest.month);
+  if(!data.days?.length||!data.totals?.primary||data.days.at(-1).day!==data.end)throw Error();
+  monthData=data;monthHash=manifest.month;monthFailed=false;
+ }catch{monthFailed=true}
+ finally{monthLoading=false}
+ if(route()==='audit')drawCloud();
+}
+function monthAudit(){
+ if(at)return note('退出回放后再查看月度统计。');
+ if(!monthData){
+  if(!monthFailed)monthLoad();
+  return panel('近一个月 · 短线回测',monthFailed?note('月度数据未取得，请稍后再试。')+btn('monthretry','重试'):note('正在核对原始计划与历史价格…'));
+ }
+ const d=monthData,all=d.days,tot=d.totals,p=tot.primary,group=tot[monthRole];
+ const official=all.filter(v=>v.kind==='official'),emptyDays=official.filter(v=>v.empty);
+ const seq=key=>all.flatMap(v=>v.items.filter(x=>x.role===key).map(x=>({...x,day:v.day})));
+ const picks=seq('primary').concat(seq('backup')),veto=k=>picks.filter(x=>(x.veto||x.filter)===k).length;
+ const pairs=all.map(r=>['primary','core'].map(key=>r.items.find(x=>x.role===key))).filter(pair=>pair.every(x=>valid(x?.d1)));
+ const avg=i=>pairs.reduce((n,a)=>n+a[i].d1,0)/pairs.length;
+ const w=s=>s.n?s.wins+' / '+s.n:'待验';
+ const date=esc(d.start)+' 至 '+esc(d.end);
+ const stage=esc(all.length)+' 个交易日 · 正式发布 '+official.length+' 天，空池 '+emptyDays.length+' 天';
+ const delayed=monthFailed||Z?.closedVerified&&Z.date>d.end;
+ const header='<div class="mt-dates">'+date+'<br>'+stage+'</div>'+
+   '<div class="mt-results">'+box('首选次日收涨',w(p.d1),pct(p.d1.rate,1,false))+
+   box('平均涨跌',sign(p.d1.mean),'信号日收盘起算')+box('最差一只',sign(p.d1.worst),'次日收盘')+'</div>'+
+   note('按当日原版合并看选股方向。未接入私人交割单，不计算实盘胜率。')+
+   (delayed?note('最新回测尚待同步，以表内截止日为准。'):'')+
+   '<div class="mt-pairs">'+(pairs.length?'同日对照 · '+pairs.length+' 天<br>首选 '+sign(avg(0))+'　情绪核心 '+sign(avg(1))+
+     note('同日均有记录才配对，含同一只股票和封死买不到的高标。'):'未形成同日对照。')+'</div>'+
+   '<details class="mt-details"><summary>分版本及资料覆盖</summary>'+
+   table(['原策略','次日收涨','均幅','待验'],Object.entries(d.versions).map(([k,t])=>row([
+    esc(monthVersions[k]||k),w(t.d1),sign(t.d1.mean),t.total-t.d1.n])))+
+    note('仅研究 '+all.filter(x=>x.kind==='research').length+' 天。'+all.filter(x=>['missing','late'].includes(x.kind)).map(x=>md(x.day)+(x.kind==='late'?' 事后补采':' 缺原单')).join('，')+'。缺档不算空仓。')+'</details>';
+ const tabs=Object.entries(monthRoles).map(([k,t])=>btn('monthrole',t,k,monthRole===k?'on':'')).join('');
+ const items=seq(monthRole);
+ const chart=items.filter(i=>valid(i.d1)).map(i=>'<div class="mt-line"><span>'+md(i.day)+'</span><b>'+esc(i.name)+'</b><div class="mt-scale"><i class="'+
+   (i.d1<0?'loss':'gain')+'" style="width:'+Math.min(Math.abs(i.d1)*4.6,50)+'%"></i></div>'+sign(i.d1)+'</div>').join('');
+ const rows=items.slice().reverse().map(i=>{
+  const label=!i.entry?(i.day===d.end?'次日待验':'缺行情'):i.veto?monthVeto[i.veto]:['core','watch'].includes(i.role)?'仅观察':i.filter==='pass'?'仅过价格':monthVeto[i.filter]||'未核';
+  const ref=valid(i.check_price)?' · 原档 09:40 '+fmt(i.check_price):'';
+  const phase=valid(i.p940)?'五分钟线 09:40 收 '+fmt(i.p940)+' · 均价 '+fmt(i.vwap,3):'';
+  const detail=valid(i.net)?'假设买入 '+fmt(i.buy)+' 元，'+md(i.exit_day)+' 卖出均价 '+fmt(i.sell,3)+' 元，净收益 '+sign(i.net):i.buy?'退出待核':'';
+  return '<details class="mt-item"><summary>'+md(i.day)+'　'+esc(i.name)+'　'+sign(i.d1)+'　'+esc(label)+'</summary>'+
+   note(esc(i.code)+' · 收盘 '+fmt(i.close)+(i.entry?' → '+md(i.entry)+' 开 '+fmt(i.opening)+' / 收 '+fmt(i.d1close):''))+
+   (['primary','backup'].includes(i.role)?note('原定开盘 '+fmt(i.window.open_min)+'–'+fmt(i.window.open_max)+ref):'')+
+   (phase?note(phase):'')+(i.peers?.length?note(esc(i.peers.join('，'))):'')+(detail?note(detail):'')+'</details>';
+ }).join('');
+ const desc={primary:'按原计划首选，保留次晨被否决的股票。',backup:'独立观察备选，首选取消不自动递补。',watch:'只统计云端及明确归档的观察名单，多股按股次等权。含风险警示股，不做交易模拟。',core:'原卡记录的情绪核心，含一字板，仅比较方向。',early:'主板严格连板中，选最高可换手身位末封最早者。',repair:'在同一最高可换手身位，找开盘后下探至少 2% 再收回、低点至收盘反弹最强者。'};
+ const sim=['watch','core'].includes(monthRole)?'': '<div class="mt-pairs"><b>只按价格条件模拟</b>'+
+    note('触发 '+group.triggered+' 笔 · 盈利 '+w(group.sim)+' · 平均净收益 '+sign(group.sim.mean))+
+    note('只测价格，未验证公告、同线、竞价和排队。'+(monthRole==='primary'?'本组有 '+items.filter(x=>x.buy&&x.veto==='peers').length+' 笔因同线走弱被原计划排除。':''))+'</div>';
+ const ledger='<div class="tabs item mt-tabs">'+tabs+'</div>'+note(desc[monthRole])+
+   '<div class="mt-results">'+box('次日收涨',w(group.d1))+box('收盘到收盘',sign(group.d1.mean))+box('次日开到收',sign(group.intraday.mean))+'</div>'+
+   (chart?'<div class="mt-chart">'+chart+'</div>':'')+sim+
+   '<h3 class="item">逐笔查看</h3>'+(rows||note('没有该类记录。'));
+ const memo=note('已到次日的首选与备选合计 '+(p.d1.n+tot.backup.d1.n)+' 个股次。按第一项不合格原因计数，事后核对不证明当时成交。')+
+   '<div class="mt-results">'+box('开盘越界',veto('open'))+box('09:40 价格',veto('price'))+box('同线走弱',veto('peers'))+'</div>'+
+   note('入窗后仍缺证的记录不判通过。首选、备选、情绪核心与独立基准可能重叠，不相加。')+
+   '<details class="mt-details"><summary>样本、费用与退出规则</summary>'+
+   note('按信号日取最近一个自然月，排除未到期结果。涨跌取不复权收盘价，次日开到收剔除隔夜跳空。原始复盘、东财涨停池、腾讯与新浪历史行情。')+
+   note('次日开幅 −1.5% 至 +5%，价格不得低于开盘，须高于均价、涨幅不超 7%、距涨停至少 2%，另遵守原价格窗。用 09:40 已结束的五分钟线检验，下一根开盘价模拟买入。')+
+   note('再下一交易日，高开 3% 减半，破均价或回撤 3% 退出。低开 2% 且五分钟未收复开盘则退出。其他情况盈利达 3% 减半、5% 清仓，模拟统一在 10:00 退出剩余仓位，原策略另看均价。买卖各扣 0.10%，不计资金规模和整手限制。只算单笔，不代表账户收益。')+'</details>';
+ return '<div id="month-review">'+panel('短线回测',header,'<small>近一个月</small>')+panel('选股表现',ledger,btn('monthcsv','导出明细','','small'))+panel('次晨条件核对',memo)+'</div>';
+}
+document.addEventListener('click',e=>{
+ const el=e.target.closest('[data-action]');if(!el)return;
+ const a=el.dataset.action;
+ if(a==='monthrole'&&Object.hasOwn(monthRoles,el.dataset.value)){monthRole=el.dataset.value;drawCloud()}
+ if(a==='monthretry')monthLoad();
+ if(a==='monthcsv'&&monthData){
+  const cells=[['信号日','分类','名称','代码','收盘','次日开盘','次日收盘','次日涨跌%','原条件排除','价格模拟买入','价格模拟卖出','价格模拟净收益%']];
+  for(const d of monthData.days)for(const x of d.items)cells.push([d.day,monthRoles[x.role],x.name,x.code,x.close,x.opening,x.d1close,x.d1,monthVeto[x.veto],x.buy,x.sell,x.net]);
+  download('短线回测_'+monthData.end+'.csv','\ufeff'+cells.map(r=>r.map(x=>'"'+String(x??'').replaceAll('"','""').replace(/^[=+@]/,"'$&")+'"').join(',')).join('\r\n'));
+ }
+});
+window.addEventListener('hashchange',monthLoad);
+
 let cloudTab='sector',cloudData=null,liveBusy=false,cloudReceipt=null,quoteSeq=0;
 let expanded=false,lastStamp='',lastPulseAt=0,feedFailed=false;
 const boardNames={sector:'行业资金',inflow:'个股流入',hot:'成交热榜',ladder:'连板'};
@@ -994,7 +1084,7 @@ function cloudState(){
  return ['收盘','午休','竞价结束'].includes(d.phase)?d.phase:'盘中行情';
 }
 function cloudStatus(){
- const label=at?'历史回放':livePage()?cloudState():route()==='close'?studyLabel():'策略验收';
+ const label=at?'历史回放':livePage()?cloudState():route()==='close'?studyLabel():'短线回测';
  $('#time').textContent=at?viewTime(Z?.at):livePage()?tm(cloudData?.received):Z?.date||'';
  $('#state').textContent=label;
  $('#state').className=/待核|延迟/.test(label)?'amber':'';
@@ -1060,11 +1150,15 @@ function boardView(d,k){
 }
 function drawCloud(){
  paintOffice();
- const root=$('#pulse'),d=cloudData;
+ const root=$('#pulse'),d=cloudData;if(root&&route()!=='audit')root._audit=null;
  if(!root)return;
  cloudStatus();
  root.hidden=!livePage()&&!['close','audit'].includes(route());
- if(route()==='audit'){root.innerHTML=studyAudit();return}
+ if(route()==='audit'){const expanded=[...root.querySelectorAll('details')].map(el=>el.open);
+  const next=monthAudit()+studyAudit();
+  if(root._audit!==next){root._audit=next;root.innerHTML=next;
+    root.querySelectorAll('details').forEach((el,i)=>{if(expanded[i]!==undefined)el.open=expanded[i]})}
+  return}
  if(root.hidden)return;
  if(route()==='close'){
   if(at){root.innerHTML=panel('收盘复盘',note('回放期间隐藏当时尚未发布的内容。')+btn('now','返回最新盘面','','cta'));return}
