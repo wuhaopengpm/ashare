@@ -63,6 +63,7 @@ themes thesis tiers title today topic_codes total track trend trend_core trigger
 turnover_visible unit universe universe.beijing unpriced unquoted up upper valid volume vwap watch_codes
 watch_window window zbc 主板 创业板 北交所 科创板 minute values ticks quotes market_closed
 board_codes basis open_range price_range locked spread day_high day_low
+leader_review relay_order priority order
 """).split())
 CODE = re.compile(r'[0-9]{6}')
 KEY = re.compile(r'(?:[0-9]{1,6}|BK[0-9]{3,6}|leader_support_[0-9]{6})')

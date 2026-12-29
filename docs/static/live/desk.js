@@ -110,7 +110,7 @@ function ppReset(){
 }
 function ppRpc(kind,payload,timeout){
  if(!ppWorker){
-  ppWorker=new Worker(new URL('static/live/market.js?v=284d746defbd',document.baseURI));
+  ppWorker=new Worker(new URL('static/live/market.js?v=ee3970baf844',document.baseURI));
   ppWorker.onmessage=({data:{id,result,error}})=>{
    const p=ppJobs.get(id);if(!p)return;
    ppJobs.delete(id);
@@ -715,8 +715,18 @@ function studySummary(){
   '<div class="study-row"><small>'+title+'</small><div>'+chips(r.paths[k].slice(0,3))+'</div></div>').join('');
  const full=route()==='home'||route()==='plan';
  const state=full&&watch&&detail(watch).blocked?'封死买不到。':'';
+ const test=r.leader_review;
+ const side=full&&!blocked&&test?.research_only===true?
+  '<details class="study-compare" id="relay-compare"><summary>新版龙头与换手排序 · 仅研究</summary>'+
+  '<div>情绪观察　'+(test.leader?stock(test.leader):'待核')+'</div>'+
+  '<div>换手优先核查　'+(test.priority?stock(test.priority):'暂无')+'</div>'+
+  note(esc(test.reason)+'。'+esc(test.counterevidence)+'。')+
+  (test.relay_order?.length?'<div>同池对照　'+chips(test.relay_order.slice(0,3))+'</div>':'')+
+  (test.repair?.length?'<div>修复观察　'+chips(test.repair.slice(0,3))+'</div>':'')+
+  (test.expansion?.length?'<div>扩散观察　'+chips(test.expansion.slice(0,3))+'</div>':'')+
+  note('同池对照在空缺日也保留排名。只核对排序，不改变正式计划和仓位。')+'</details>':'';
  return '<section class="card pad study">'+intro+caution+studyPoolSummary(Z)+netNote+(full?'<div class="study-roles">'+body+'</div><div class="study-compare">'+leader+'</div>':'')+
-  '<div class="study-foot"><span>'+state+'仅观察，未获执行资格</span>'+action+'</div>'+
+  side+'<div class="study-foot"><span>'+state+'仅观察，未获执行资格</span>'+action+'</div>'+
   (full?'<details id="study-paths"><summary>四条研究路径与反证 · ' + r.ranking.length + ' 只</summary>'+routes+
   Object.entries(A.core_evidence).filter(([,v])=>v.code).map(([k,v])=>note(n(v.code)+'　'+esc(v.counterevidence)+'。失效条件为'+esc(v.invalidation)+'。')).join('')+
   note('行业归属按 '+esc(Z.cloud.listingDate)+' 核对。'+esc(Z.cloud.listingNote)+'。'+esc(r.note))+'</details>':'')+'</section>';
@@ -814,6 +824,38 @@ function researchDetail(c){
   note('开盘 '+sign(item.open_gap_pct)+'　低点修复 '+sign(item.rebound_pct)+'　分数用于筛查，不代表胜率。')+
   flow+(vs?'<h3>直接对照</h3>'+vs:'')+'</div>';
 }
+// Fixed, public aggregate comes only into the presentation bundle. No model input.
+function relayAudit(){
+ if(at)return '';
+ const v={"start":"2026-11-30","end":"2026-12-29","sessions":22,"mode":"research_only","old":{"d1":{"n":21,"wins":12,"rate":57.14,"ratio":1.2429,"max_drawdown_pct":null,"net_pct":null,"mean":1.151422},"sim":{"n":3,"wins":1,"rate":33.33,"ratio":0.8368,"max_drawdown_pct":0.714863,"net_pct":-0.398269,"mean":-2.643182}},"new":{"d1":{"n":21,"wins":13,"rate":61.9,"ratio":1.3656,"max_drawdown_pct":null,"net_pct":null,"mean":1.649797},"sim":{"n":2,"wins":2,"rate":100.0,"ratio":null,"max_drawdown_pct":0.0,"net_pct":0.333204,"mean":3.330675}},"strict":{"d1":{"n":5,"wins":3,"rate":60.0,"ratio":1.3646,"max_drawdown_pct":null,"net_pct":null,"mean":1.301195},"sim":{"n":0,"wins":0,"rate":null,"ratio":null,"max_drawdown_pct":null,"net_pct":null,"mean":null}},"core":[{"n":20,"wins":16,"rate":80.0,"ratio":1.5613,"max_drawdown_pct":null,"net_pct":null,"mean":5.115707},{"n":20,"wins":16,"rate":80.0,"ratio":1.5993,"max_drawdown_pct":null,"net_pct":null,"mean":5.263959}],"changed":[["11-30","天圣制药 -1.69%","金螳螂 2.08%"],["12-01","华懋科技 1.40%","北特科技 2.87%"],["12-03","红太阳 -8.07%","东华软件 -0.41%"],["12-22","红太阳 -2.81%","来伊份 -3.79%"],["12-28","华宏科技 2.08%","安妮股份 0.63%"]],"fills":[["11-30","old","天圣制药",-12.445223,9.78,8.58],["12-01","old","华懋科技",-1.18832,49.47,48.98],["12-01","new","北特科技",0.957355,56.06,56.71],["12-09","old","电科网安",5.703996,22.99,24.35],["12-09","new","电科网安",5.703996,22.99,24.35]]};
+ if(v?.mode!=='research_only')return '';
+ const a=v.old,b=v.new,s=v.strict;
+ const num=x=>x==null?'不可估':x.toFixed(2);
+ const per=x=>x==null?'不可估':num(x)+'%';
+ const wins=x=>x.n?x.wins+'/'+x.n+' · '+per(x.rate):'无样本';
+ const item=(k,x,y)=>'<div><span>'+esc(k)+'</span><b>'+esc(x)+'</b><b>'+esc(y)+'</b></div>';
+ const compare=(x,y,trade=false)=>'<div class="relay-grid">'+
+  item('对比项','原先封稳','新版排序')+item(trade?'模拟盈利':'次日收涨',wins(x),wins(y))+
+  item('盈亏比',num(x.ratio),num(y.ratio))+
+  (trade?item('日终最大回撤',per(x.max_drawdown_pct),per(y.max_drawdown_pct))+
+    item('组合净收益',per(x.net_pct),per(y.net_pct)):item('次日均幅',per(x.mean),per(y.mean)))+'</div>';
+ const lines=v.changed.map(([day,old,next])=>item(day,old,next)).join('');
+ const desc='<div id="relay-result"><small>'+esc(v.start)+' 至 '+esc(v.end)+' · 固定复测窗口</small>'+
+   '<div class="relay-warning"><strong>新版仅作对照，正式计划沿用原规则</strong>'+
+   '<p>严格优先核查有 '+s.d1.n+' 次已到次日，'+s.d1.wins+' 次收涨。通过价格模拟 '+s.sim.n+
+   ' 笔，无法估算交易胜率、盈亏比和回撤。</p></div>'+
+   '<h3>每天比较同一批连板股</h3>'+compare(a.d1,b.d1)+
+   note('只比较每天的研究榜首。用收盘到次日收盘衡量方向，含次日无法买入的股票。')+
+   '<details><summary>'+v.changed.length+' 天榜首发生变化</summary><div class="relay-grid relay-days">'+lines+'</div>'+
+   note('独立比较情绪龙头，两版分别有 '+wins(v.core[0])+' 和 '+wins(v.core[1])+' 次日收涨。')+'</details>'+
+   '<details id="relay-paper"><summary>强制取榜首的价格模拟</summary>'+
+   '<p>即使策略放弃也测试榜首。新版两笔盈利都出现在放弃日，不能计为可执行收益。</p>'+compare(a.sim,b.sim,true)+
+   '<div class="relay-grid">'+v.fills.map(([d,k,n,r])=>item(d,k==='old'?'原 · '+n:'新 · '+n,per(r))).join('')+'</div>'+
+   note('09:40 检查后按下一根五分钟线开盘取价。次日分批模拟退出，10:00 清余仓。仓位 2.5% 或 5%，买卖各扣 0.10%。未模拟盘口、公告和同线核验。均盈除以平均亏幅，无亏损时不估算。')+'</details>'+
+   note('旧版为最高可换手板先封稳基准。新版区分龙头、同层承接和低位扩散。7 天原始快照，其余用归档重建。规则在本月内调整，尚无独立样本验证。')+'</div>';
+ return panel('龙头排序复测',desc,'<small>仅研究</small>');
+}
+
 function studyAudit(){
  if(!Z?.cloud||at)return '';
  const current={day:Z.date,rows:Z.review.prior_acceptance};
@@ -1047,7 +1089,7 @@ function monthAudit(){
    note('按信号日取最近一个自然月，排除未到期结果。涨跌取不复权收盘价，次日开到收剔除隔夜跳空。原始复盘、东财涨停池、腾讯与新浪历史行情。')+
    note('次日开幅 −1.5% 至 +5%，价格不得低于开盘，须高于均价、涨幅不超 7%、距涨停至少 2%，另遵守原价格窗。用 09:40 已结束的五分钟线检验，下一根开盘价模拟买入。')+
    note('再下一交易日，高开 3% 减半，破均价或回撤 3% 退出。低开 2% 且五分钟未收复开盘则退出。其他情况盈利达 3% 减半、5% 清仓，模拟统一在 10:00 退出剩余仓位，原策略另看均价。买卖各扣 0.10%，不计资金规模和整手限制。只算单笔，不代表账户收益。')+'</details>';
- return '<div id="month-review">'+panel('短线回测',header,'<small>近一个月</small>')+panel('选股表现',ledger,btn('monthcsv','导出明细','','small'))+panel('次晨条件核对',memo)+'</div>';
+ return '<div id="month-review">'+relayAudit()+panel('短线回测',header,'<small>近一个月</small>')+panel('选股表现',ledger,btn('monthcsv','导出明细','','small'))+panel('次晨条件核对',memo)+'</div>';
 }
 document.addEventListener('click',e=>{
  const el=e.target.closest('[data-action]');if(!el)return;

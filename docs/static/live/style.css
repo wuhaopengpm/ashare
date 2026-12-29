@@ -186,6 +186,18 @@ dialog .icon{font-size:29px;font-weight:300}
  .swing-bands{justify-content:space-between;font-size:14px;gap:3px 8px}
 }
 
+#relay-result{font-variant-numeric:tabular-nums}
+#relay-result details{margin-top:12px;border-top:1px solid var(--stroke);padding-top:10px}
+#relay-result summary{cursor:pointer;font-weight:600}
+#relay-result p{margin:6px 0}
+.relay-warning{margin:12px 0;padding:13px 15px;background:#f6edde;color:#68421e;border-left:3px solid var(--gold);border-radius:3px 10px 10px 3px}
+.relay-grid{margin:10px 0;font-size:14px}
+.relay-grid>div{display:grid;grid-template-columns:1fr 1.35fr 1.35fr;gap:6px;align-items:center;border-bottom:1px solid var(--stroke);padding:8px 0}
+.relay-grid>div b{text-align:right;font-weight:550;overflow-wrap:anywhere}
+.relay-grid>div span{color:var(--mute)}
+.relay-days>div{grid-template-columns:0.65fr 1.45fr 1.45fr}
+@media(max-width:430px){.relay-grid{font-size:13px}.relay-grid>div{gap:3px}}
+
 #mobile-line{margin:13px 0 8px;display:flex;align-items:center;gap:3px 14px;flex-wrap:wrap;justify-content:space-between;color:#44625b;font-size:13px}
 #mobile-line strong{font-size:13px;letter-spacing:.025em}
 #mobile-source{font-variant-numeric:tabular-nums;overflow-wrap:anywhere}

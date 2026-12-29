@@ -1618,6 +1618,103 @@ function analyzeCloud(raw, days = [], trail = []) {
   const baseline = [...relays].sort(by(r => [-r.height,r.last_seal || 150001,r.code]))[0];
   const peers = relays.filter(r => r.height === baseline?.height && r !== baseline)
     .sort(by(r => [+!r.tested,-r.rebound_pct,-r.amount,r.code])).map(r => r.code);
+  // Parallel research, not a trading role. Never use an auction result, a
+  // filing status or the survivors of the execution gate to infer leadership.
+  function compareLeaders() {
+    const rows = new Map(ranking.map(x => [x.code,x]));
+    const context = {revision:'relay-review-v21',research_only:true,leader:null,priority:null,
+      order:[],strength:[],reason:'昨日梯队或今日封板证据不全，暂不排序',counterevidence:'补齐同线及公告后再复核'};
+    if (!prev || !valid.zt || !valid.zb) return context;
+    const facts = new Map();
+    const describe = c => {
+      if (facts.has(c)) return facts.get(c);
+      const d = details[c], x = rows.get(c), q = Q(c), h = levels[c] || 0;
+      const group = byIndustry.get(industry(c)) || [];
+      const others = group.filter(k => k !== c && main(k) && !conflicted(k) && Q(k).price > 0);
+      const followers = others.filter(k => d?.first_seal && zt[k].first_seal > d.first_seal);
+      // Do not count the current streak twice. Look for a *separate*
+      // appearance in the last ten sessions, outside yesterday's streak.
+      const earlier = prior.slice(Math.max(0,h-1),10);
+      const extra = earlier.filter(s => s.levels[c] >= 2).length;
+      const established = extra > 0;
+      const stable = !!(d && seconds(d.last_seal) && d.last_seal < 143000 &&
+        Number.isInteger(d.open_count) && d.open_count >= 0 && d.open_count <= 1);
+      const recovered = !!(x?.tested && d?.turnover_visible && d.amount_ratio >= 1 &&
+        d.open_to_close_pct > 0);
+      const repaired = recovered && stable;
+      const breadth = others.length > n(failedByIndustry.get(industry(c)));
+      const leads = !others.some(k => levels[k] > h);
+      const extension = leads && breadth && followers.length >= 2;
+      const oldCore = established && (h>0 || (firm(q) && q.pct >= 5 && q.price >= q.high*.98));
+      const f = {h,extra,stable,recovered,repaired,breadth,leads,extension,oldCore,followers};
+      facts.set(c,f); return f;
+    };
+    const identity = active.filter(c => levels[c] >= 2 || describe(c).oldCore).sort(by(c => {
+      const f=describe(c);
+      // An isolated late close may cede one level, not the entire ladder.
+      return [-(f.h - Number(!f.stable && !f.breadth)),+!f.repaired,+!f.extension,
+        +!f.stable,+!f.breadth,-Math.min(2,f.extra),...strengthKey(c)];
+    }));
+    const leader = identity[0] || null;
+    context.leader = leader;
+    context.strength = identity.slice(0,5);
+    const highest = Math.max(0,...identity.map(c => describe(c).h));
+    const candidates = [], expansion = [], repairs = [];
+    for (const x of windowRows) {
+      const c=x.code,d=details[c],q=Q(c),f=describe(c);
+      if (!d?.turnover_visible || !x.main || !q.name || /ST|退/i.test(q.name) ||
+          !seconds(d.last_seal) || !Number.isInteger(d.open_count) || d.open_count<0 ||
+          !(q.hs>0) || q.price!==q.high || (q.limit>0 && q.price!==q.limit)) continue;
+      // Keep expansion and prior-cycle repairs discoverable, but neither can
+      // fill a vacant relay slot by default. A repeat close is not a streak.
+      if (f.extension && f.stable) expansion.push(c);
+      if (f.oldCore && f.recovered) repairs.push(c);
+      const risk = !f.stable;
+      // A contested high board can remain the first comparison, provided it
+      // reclaimed its open and VWAP on real turnover. Never infer a fill.
+      const supported = firm(q) && (f.recovered || f.breadth || d.review);
+      if (risk && !supported) continue;
+      // An industry tag is only a lead. Real peer affiliations, disclosures
+      // and next-session executable quotes are still independently required.
+      const same = leader && c!==leader && industry(c) && industry(c)===industry(leader);
+      const isLeader = leader===c && f.h>=2;
+      const peer = same && f.h>=2 && supported && (f.repaired || f.followers.length>0);
+      const contender = f.h>=2 && f.leads && (f.repaired || f.breadth) &&
+        (f.h===highest || (f.h===highest-1 && (f.extension || f.oldCore)));
+      if (!(isLeader || peer || contender)) continue;
+      const route = isLeader?'情绪领涨':peer?'同业换手':'高位竞争';
+      const key = [isLeader?0:peer?1:2,+risk,+!f.repaired,+!f.extension,
+        -f.h,+!f.breadth,d.open_count,d.last_seal,-Math.min(f.extra,2),c];
+      candidates.push({code:c,route,key});
+    }
+    candidates.sort(by(x=>x.key));
+    context.expansion=expansion;
+    context.repair=repairs;
+    context.order=candidates.map(x=>x.code);
+    // Apples-to-apples diagnostic. Order *all* V20 relay names, even on
+    // abstention days. Never treat first-in-this-list as an available pick.
+    const priorityIndex=new Map(context.order.map((c,i)=>[c,i]));
+    context.relay_order=[...relays].sort(by(x=>{
+      const f=describe(x.code), d=details[x.code];
+      return [priorityIndex.get(x.code)??Infinity,+(x.code!==leader),
+        -f.h,+!f.repaired,+!f.extension,+!f.stable,+!f.breadth,
+        d.open_count??999,d.last_seal||150001,x.code];
+    })).map(x=>x.code);
+    const best=candidates[0];
+    if (!best) {
+      context.reason='前排换手或承接不足，接力留空。首板扩散和反包另看';
+      return context;
+    }
+    const c=best.code,d=details[c],f=describe(c);
+    context.priority=c;
+    context.reason=best.route+'，'+d.height+' 板，开板 '+d.open_count+' 次，'+
+      (f.recovered?'分歧收回且成交额不低于昨日':'末封 '+String(d.last_seal).padStart(6,'0').slice(0,4).replace(/^(..)/,'$1:'))+
+      '，同行后封 '+f.followers.length+' 只';
+    context.counterevidence=(d.blocked?'当前封死买不到。':'')+(!f.stable?'开板反复或尾封，须复核抛压。':'')+
+      '须核实真实同线和公告，次晨同线不跟或价格越界即放弃，不递补';
+    return context;
+  }
+  const leader_review=compareLeaders();
   // Keep the independent comparisons required by the decision review. The
   // first eligible row and the earliest firm close need not be the same stock.
   const challengers = {};
@@ -1636,7 +1733,7 @@ function analyzeCloud(raw, days = [], trail = []) {
     add([...same].sort(by(x => [x.last_seal || 150001,x.code]))[0]?.code,'同层先封稳');
     add(same.filter(x => x.tested).sort(by(x => [-x.rebound_pct,-x.amount]))[0]?.code,'同层分歧收回');
   }
-  const research = {benchmark:baseline?.code || null,paths,peers,challengers,ranking,unpriced,covered_codes:coverage,
+  const research = {benchmark:baseline?.code || null,leader_review,paths,peers,challengers,ranking,unpriced,covered_codes:coverage,
     active,liquid,history_days:Math.min(10,prior.length),research_only:true,
     note:'研究分仅用于查漏。窗口只核当日高开、一字与换手等基础条件，未完成公告终检、同题材和次晨验证，不是执行名单。'};
 
@@ -2028,7 +2125,8 @@ function cloudReview(z,days=[],priorCard=null) {
     execution_revision:'short-execution-2026-11-03',decision_revision:'peer-decision-2026-12-15',
     primary_code:null,backup_codes:[],pool_codes:[],entry_windows:{},observation_codes,watch_windows,candidates,
     prior_acceptance:acceptance,leadership_review:{signal_date:day,roles:leadership,reviewed_codes:research.covered_codes||[]},
-    relay_review:{tiers,benchmark:benchmark||null,comparisons:compare},research_paths:pathLeads,
+    relay_review:{tiers,benchmark:benchmark||null,comparisons:compare,
+      ...(research.leader_review?{leader_review:research.leader_review}:{})},research_paths:pathLeads,
     expectation_review:hypothesis?{code:main.leader,industry:main.name,peer_codes:peers,peer_rule:'red_open_vwap',
       topic_verified:false,thesis:expect[0],invalidation:expect[1]}:null,
     evidence:{quote_cutoff:z.at,restored_sessions:z.cloud?.restored||[],pool_audit:z.poolAudit||null,alternate_flows:z.flow_alt||null,minute_flows:z.flow_sample||null,announcement_cutoff:null,announcement_index:z.news||[],coverage:z.coverage||null,health:z.health||{},regime:R,
