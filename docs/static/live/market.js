@@ -1822,6 +1822,81 @@ function analyzeCloud(raw, days = [], trail = []) {
     research,note:research.note};
 }
 
+function relayRelated22(z,c,board) {
+ const a=z.analysis,d=a.details[c],b=board.get(c);
+ return (d.industry_peers||[]).filter(k=>k!==c&&board.has(k)&&a.details[k]&&
+  b.industry&&board.get(k).industry===b.industry&&!/ST|退/i.test(z.quotes[k]?.name||'')&&
+  z.quotes[k]?.price>0&&!z.quotes[k].conflict&&!z.quotes[k].stale)
+  .sort((k,j)=>board.get(j).lbc-board.get(k).lbc||board.get(k).first_seal-board.get(j).first_seal||k.localeCompare(j));
+}
+// D only. A leader can be visible and untradeable. Keep this independent of
+// official nominations, the disclosure queue, D+1 returns and the frozen plan.
+function relayStudy22(z) {
+ const a=z.analysis, r=a?.research, v=r?.leader_review;
+ const study={revision:'relay-entry-v22',day:z.date,research_only:true,leader:v?.leader||null,
+  turnover_height:null,items:[],reason:'收盘、前日梯队或涨停池待核'};
+ if(z.phase!=='closed'||z.closedVerified===false||!v?.research_only||!Array.isArray(v.relay_order))return study;
+ const pool=new Set(v.relay_order), board=new Map(z.zt.map(x=>[x.code,x]));
+ const rows=r.ranking.filter(x=>pool.has(x.code)&&x.main&&x.basic_window&&!x.one_word&&x.height>=2&&
+   x.open_gap_pct!=null&&x.open_gap_pct<5&&!/ST|退/i.test(x.name));
+ // Do not let attrition due to unsatisfactory support/filings promote a lower name.
+ const top=study.turnover_height=Math.max(0,...rows.map(x=>x.height));
+ const compare=(x,y)=>{for(let i=0;i<x.key.length;i++){
+  if(x.key[i]!==y.key[i])return x.key[i]<y.key[i]?-1:1;
+ }return 0};
+ const options=[];
+ for(const x of rows) {
+  const c=x.code,d=a.details[c],q=z.quotes[c],b=board.get(c);
+  if(!b||!q||!d?.turnover_visible||q.stale||q.conflict||b.conflict||b.lbc!==x.height||
+   ![q.price,q.preclose,q.open,q.low,q.vwap,q.amount,b.hs??q.hs,d.first_seal,d.last_seal].every(n=>Number.isFinite(n)&&n>0)||
+   q.price!==q.high||q.price<q.vwap||q.price<=q.open||q.low>q.open||q.open*100>=q.preclose*105-1e-7||
+   (q.limit>0&&q.price!==q.limit)||!Number.isInteger(d.open_count)||d.open_count<0)continue;
+  // The universe for following a rotation includes other boards, unlike the
+  // universe for placing an order. Industry is a proxy, never proof of theme.
+  const related=relayRelated22(z,c,board);
+  const leads=related.every(k=>board.get(k).lbc<=x.height);
+  const followers=related.filter(k=>board.get(k).first_seal>d.first_seal).length;
+  const core=c===v.leader, atTop=x.height===top;
+  const stable=d.last_seal<143000&&d.open_count<=1;
+  const recovered=d.amount_ratio>=1&&d.low_to_close_pct>=2&&(x.tested||d.open_count>=1);
+  const feedback=followers>0||d.review===true||d.leading_metrics?.length>=2;
+  // Isolated or repeatedly opened highs must show real turnover recovery.
+  // Within a tie, relative evidence and subsequent participation outrank speed.
+  if(!core&&(!atTop||!leads||!feedback))continue;
+  if(!stable&&!recovered)continue;
+  if(!core&&!recovered&&!followers&&!d.review)continue;
+  const route=core?'情绪龙头':recovered?'高位换手修复':'换手领涨';
+  const reason=route+'，'+x.height+' 板，开板 '+d.open_count+' 次，'+
+   (recovered?'低点回升 '+d.low_to_close_pct+'%，成交为前日 '+d.amount_ratio+' 倍':'收盘守住开盘与均价')+
+   '，同行后封 '+followers+' 只。';
+  options.push({item:{code:c,name:q.name,close:q.price,peers:related.slice(0,2),height:x.height,route,reason,
+    counterevidence:(!stable?'反复开板或尾盘回封，次日抛压待验。':'')+
+      (d.blocked?'当前封死买不到。':'')+'行业对照不能代替真实同线。公告、竞价或卖盘缺证均不执行。'},
+    key:[+!core,-x.height,+!d.review,-Math.min(2,followers),+!recovered,+!stable,
+      d.support_rank||999,d.open_count,d.first_seal,c]});
+ }
+ const first=options.sort(compare)[0]?.item;
+ if(first)study.items.push(first);
+ study.reason=first?.reason||'最高换手层没有同时通过地位和承接核查的股票，不向下递补。';
+ return study;
+}
+
+// Indicative upside to today's limit relative to the first ten minutes' low.
+// This is a geometry check, not an exit or a promise of a realized 2:1 ratio.
+function relayPrice22({close,open,price,limit,low,vwap}) {
+ const fail=reason=>({ok:false,reason,cap:null,rr:null});
+ if(![close,open,price,limit,low].every(n=>Number.isFinite(n)&&n>0&&Math.abs(n*100-Math.round(n*100))<1e-7)||
+    !(Number.isFinite(vwap)&&vwap>0)||low>Math.min(open,price,vwap))return fail('价格待核');
+ const [p,o,x,u,l]=[close,open,price,limit,low].map(n=>Math.round(100*n));
+ if(u!==Math.floor((p*110+50)/100))return fail('涨停基准待核');
+ if(o<Math.ceil(p*985/1000)||o>Math.floor(p*105/100)||u-o<Math.ceil(p/100))return fail('开盘越界');
+ const hi=Math.min(Math.floor(p*107/100),u-Math.ceil(p*2/100));
+ if(x<o||price<=vwap||x>hi)return fail('09:40 未守开盘、均价或上限');
+ const b=Math.min(x+1,hi),reward=(u-1)*999-b*1001,risk=b*1001-(l-1)*999;
+ if(reward<2*risk)return fail('扣费后上行空间不足参考风险的两倍');
+ return {ok:true,reason:'仅满足价位测算，另核公告、竞价、同线与卖一',cap:b/100,rr:Math.round(reward/risk*1000)/1000};
+}
+
 // Plain Worker script. A research observation never becomes an order or a confirmed fill.
 function reviewWindow(close) {
   const cents = Math.round(close * 100);
@@ -2126,6 +2201,7 @@ function cloudReview(z,days=[],priorCard=null) {
     primary_code:null,backup_codes:[],pool_codes:[],entry_windows:{},observation_codes,watch_windows,candidates,
     prior_acceptance:acceptance,leadership_review:{signal_date:day,roles:leadership,reviewed_codes:research.covered_codes||[]},
     relay_review:{tiers,benchmark:benchmark||null,comparisons:compare,
+      ...(research.relay22?.research_only===true?{relay22:research.relay22}:{}),
       ...(research.leader_review?{leader_review:research.leader_review}:{})},research_paths:pathLeads,
     expectation_review:hypothesis?{code:main.leader,industry:main.name,peer_codes:peers,peer_rule:'red_open_vwap',
       topic_verified:false,thesis:expect[0],invalidation:expect[1]}:null,
@@ -2454,6 +2530,7 @@ async function pagesEngine() {
   const samples = seen.samples.filter(s => s.at.slice(0,16) < z.at.slice(0,16)).slice(-31);
   z.analysis = analyzeCloud(z, days, samples);
   z.closedVerified = archiveOK(z);
+  if (z.closedVerified && typeof relayStudy22 === 'function') z.analysis.research.relay22 = relayStudy22(z);
   z.swing = cloudSwing(z, days);
   if (z.swing.tail.status === 'expired' && seen.tail) z.swing.tail.history = seen.tail;
   if (z.phase === 'pm' && z.at.slice(11,16) >= '14:35' && z.at.slice(11,16) < '14:50' &&

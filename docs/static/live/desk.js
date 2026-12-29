@@ -110,7 +110,7 @@ function ppReset(){
 }
 function ppRpc(kind,payload,timeout){
  if(!ppWorker){
-  ppWorker=new Worker(new URL('static/live/market.js?v=ee3970baf844',document.baseURI));
+  ppWorker=new Worker(new URL('static/live/market.js?v=6f9c1d7839a7',document.baseURI));
   ppWorker.onmessage=({data:{id,result,error}})=>{
    const p=ppJobs.get(id);if(!p)return;
    ppJobs.delete(id);
@@ -715,6 +715,12 @@ function studySummary(){
   '<div class="study-row"><small>'+title+'</small><div>'+chips(r.paths[k].slice(0,3))+'</div></div>').join('');
  const full=route()==='home'||route()==='plan';
  const state=full&&watch&&detail(watch).blocked?'封死买不到。':'';
+ const study=r.relay22, pick=study?.items?.[0];
+ const observe=full&&!blocked&&study?.research_only===true&&study.day===Z.date?
+  '<div id="relay-entry-study" class="study-compare"><strong>换手接力 · 单独跟踪</strong>'+
+  '<div>换手最高 '+esc(study.turnover_height||'—')+' 板　'+(pick?stock(pick.code):'留空')+'</div>'+
+  note(esc(study.reason))+(pick?note(esc(pick.counterevidence))+
+  note('次日 09:40 核价。扣费后距涨停的空间须至少是回落到早盘低点风险的两倍。买价至多上浮一分，缺证不执行。'):'')+'</div>':'';
  const test=r.leader_review;
  const side=full&&!blocked&&test?.research_only===true?
   '<details class="study-compare" id="relay-compare"><summary>新版龙头与换手排序 · 仅研究</summary>'+
@@ -726,7 +732,7 @@ function studySummary(){
   (test.expansion?.length?'<div>扩散观察　'+chips(test.expansion.slice(0,3))+'</div>':'')+
   note('同池对照在空缺日也保留排名。只核对排序，不改变正式计划和仓位。')+'</details>':'';
  return '<section class="card pad study">'+intro+caution+studyPoolSummary(Z)+netNote+(full?'<div class="study-roles">'+body+'</div><div class="study-compare">'+leader+'</div>':'')+
-  side+'<div class="study-foot"><span>'+state+'仅观察，未获执行资格</span>'+action+'</div>'+
+  observe+side+'<div class="study-foot"><span>'+state+'仅观察，未获执行资格</span>'+action+'</div>'+
   (full?'<details id="study-paths"><summary>四条研究路径与反证 · ' + r.ranking.length + ' 只</summary>'+routes+
   Object.entries(A.core_evidence).filter(([,v])=>v.code).map(([k,v])=>note(n(v.code)+'　'+esc(v.counterevidence)+'。失效条件为'+esc(v.invalidation)+'。')).join('')+
   note('行业归属按 '+esc(Z.cloud.listingDate)+' 核对。'+esc(Z.cloud.listingNote)+'。'+esc(r.note))+'</details>':'')+'</section>';
@@ -824,6 +830,44 @@ function researchDetail(c){
   note('开盘 '+sign(item.open_gap_pct)+'　低点修复 '+sign(item.rebound_pct)+'　分数用于筛查，不代表胜率。')+
   flow+(vs?'<h3>直接对照</h3>'+vs:'')+'</div>';
 }
+// Fixed archived study. It is not an order, a daily picker or a rolling promise.
+function relay22Audit(){
+ const data={"start":"2026-11-30","end":"2026-12-29","sessions":22,"mode":"research_only","arms":[{"picks":6,"empty":16,"price":{"n":0,"wins":0,"rate":null,"ratio":null,"net_pct":null,"max_drawdown_pct":null,"missing":0,"pending":1,"m5":null},"proxy":{"n":0,"wins":0,"rate":null,"ratio":null,"net_pct":null,"max_drawdown_pct":null,"missing":0,"pending":1},"strict":{"n":0,"wins":0,"rate":null,"ratio":null,"net_pct":null,"max_drawdown_pct":null,"missing":0,"pending":1}},{"picks":18,"empty":4,"price":{"n":2,"wins":2,"rate":100.0,"ratio":null,"net_pct":0.290345,"max_drawdown_pct":0.0,"missing":0,"pending":1,"m5":0.095315},"proxy":{"n":0,"wins":0,"rate":null,"ratio":null,"net_pct":null,"max_drawdown_pct":null,"missing":0,"pending":1},"strict":{"n":0,"wins":0,"rate":null,"ratio":null,"net_pct":null,"max_drawdown_pct":null,"missing":1,"pending":1}}],"trades":[["2026-12-01","北特科技","2026-12-02",56.08,200,56.7,0.903554,3.079315],["2026-12-09","电科网安","2026-12-10",23.01,600,24.34,5.568747,2.211211]],"days":[["2026-11-30","金 螳 螂","天圣制药","费用后空间风险比不足2","rejected"],["2026-12-01","—","北特科技","10点结束","missing"],["2026-12-02","证通电子","证通电子","开盘涨幅超出[-1.5%,5%]","rejected"],["2026-12-03","东华软件","—","当日无首选","empty"],["2026-12-04","—","华映科技","涨停开盘，超出买入窗口","rejected"],["2026-12-07","—","金徽酒","开盘涨幅超出[-1.5%,5%]","rejected"],["2026-12-08","电科网安","电科网安","09:40不可安全成交","rejected"],["2026-12-09","—","电科网安","高开减半、10点结束","rejected"],["2026-12-10","—","—","当日无首选","empty"],["2026-12-11","—","东信和平","开盘涨幅超出[-1.5%,5%]","rejected"],["2026-12-14","—","望变电气","开盘涨幅超出[-1.5%,5%]","rejected"],["2026-12-15","—","中旗新材","开盘涨幅超出[-1.5%,5%]","rejected"],["2026-12-16","—","铁流股份","开盘涨幅超出[-1.5%,5%]","rejected"],["2026-12-17","—","国光电器","涨停开盘，超出买入窗口","rejected"],["2026-12-18","—","太极股份","开盘涨幅超出[-1.5%,5%]","rejected"],["2026-12-21","—","海洋王","未站上均价或低于开盘价","rejected"],["2026-12-22","—","红太阳","未站上均价或低于开盘价","rejected"],["2026-12-23","—","—","当日无首选","empty"],["2026-12-24","—","—","当日无首选","empty"],["2026-12-25","—","爱丽家居","开盘涨幅超出[-1.5%,5%]","rejected"],["2026-12-28","安妮股份","安妮股份","开盘涨幅超出[-1.5%,5%]","rejected"],["2026-12-29","天融信","天融信","待D+1","pending"]],"breadth":[[44,25,56.82,0.6892,7],[28,18,64.29,1.42,3],[26,16,61.54,1.2817,1]]};
+ if(at||data?.mode!=='research_only')return '';
+ const [a,b]=data.arms;
+ const val=(x,suffix='')=>x==null?'不可估':x.toFixed(2)+suffix;
+ const pct=x=>val(x,'%');
+ const line=(label,x,y)=>'<div><span>'+esc(String(label))+'</span><b>'+esc(String(x))+'</b><b>'+esc(String(y))+'</b></div>';
+ const grid=(lines)=>'<div class="relay-grid">'+lines.join('')+'</div>';
+ const head=line('同口径','原排序','新排序');
+ const compare=(x,y)=>grid([head,line('模拟完成',x.n+' 笔',y.n+' 笔'),line('胜率',pct(x.rate),pct(y.rate)),line('盈亏比',val(x.ratio),val(y.ratio)),
+  line('日末回撤',pct(x.max_drawdown_pct),pct(y.max_drawdown_pct)),line('五分钟回撤',pct(x.m5),pct(y.m5)),line('组合收益',pct(x.net_pct),pct(y.net_pct))]);
+ const main=grid([head,line('优先核查',a.picks+' 天',b.picks+' 天'),line('仅价格模拟',a.price.n+' 笔',b.price.n+' 笔'),
+  line('同行及风险核查',a.proxy.n+' 笔',b.proxy.n+' 笔'),line('通过正式核验',a.strict.n+' 笔',b.strict.n+' 笔')]);
+ const summary='<div id="relay22"><small>'+esc(data.start)+' 至 '+esc(data.end)+' · '+data.sessions+' 个交易日</small>'+
+  '<div class="relay-warning"><strong>两次价格机会，均不能确认成交</strong>'+
+  '<p>正式口径下，两版都没有可计算胜率、盈亏比和回撤的样本。新排序单独跟踪，不更改正式计划。</p></div>'+main+
+  note('原排序沿用上版龙头优先核查。每天最多一只，空缺不补。最后一天尚无次晨结果。')+
+  '<details id="relay22-cases"><summary>北特科技和电科网安卡在哪里</summary>'+
+  '<p><b>北特科技</b>　12 月 1 日三板，旧版按五板比较，忽略它已处于换手最高层。开板 52 次，尾盘才封稳。原卡未完成公告和同线核验。</p>'+
+  '<p>次晨行业对照 002265 跌破均价。事后看五洲新春、双林股份均转强，但两者当时未锁定，不能换股回填。</p>'+
+  '<p><b>电科网安</b>　12 月 9 日唯一五板。只回踩 0.42%，开板 5 次，旧版没有认定修复。购房事项涉及开发商破产，影响未定。行业对照中飞天诚信低于昨收。另核题材同线，神州信息、格尔软件次晨均下跌。</p>'+
+  note('新规则分开比较市场高度与换手高度。放量回封、低点回升和同层表现可以确认修复，仍须通过公告、竞价、同线、高标和真实卖盘检查。')+'</details>'+
+  '<details id="relay22-prices"><summary>仅看价格和量能会怎样</summary>'+compare(a.price,b.price)+
+  data.trades.map(([day,name,entry,limit,qty,sell,net,rr])=>'<p><b>'+esc(name)+'　+'+pct(net)+'</b><br>'+
+    esc(entry.slice(5))+' 按上限 '+val(limit)+' 元计 '+qty+' 股，扣滑点卖均 '+val(sell)+' 元。空间与风险之比 '+val(rr)+'。</p>').join('')+
+  note('假设 30 万元，单股 5%，高开超 3% 减半。09:40 确认后加一分限价，后五分钟须穿价且下单量不超成交量的 1%。按限价计成本，次日分批卖出，每股扣一分滑点，买卖各计 0.10%。')+
+  note('涨停前的空间须至少为回到早盘低点风险的两倍。T+1 无法保证在低点止损。两笔都是调规则前已知的样例，没有亏损样本，无法估计盈亏比。')+'</details>'+
+  '<details id="relay22-control"><summary>全池检查与样本集中度</summary>'+
+  grid([line('逐只测算','基础条件','加两倍空间'),...['价格样本','盈利次数','胜率','盈亏比','信号日'].map((label,k)=>{
+   const f=x=>k===2?pct(x):k===3?val(x):x;
+   return line(label,f(data.breadth[0][k]),f(data.breadth[1][k]));
+  })])+note('149 条记录逐只计算，忽略组合占资、同线及公告。28 个样本有 26 个集中在 11 月 30 日，不能代表一个月的实际交易。7 天使用原始快照，其余为归档重建。')+'</details>'+
+  '<details id="relay22-days"><summary>逐日核对研究首选</summary>'+grid([line('信号日','原排序','新排序'),...data.days.map(([d,x,y])=>line(d.slice(5),x,y))])+
+  note('按当天行情独立重排。原始发布记录及正式备选在下方月度表单独验收。')+'</details></div>';
+ return panel('龙头接力 · 买点复核',summary,'<small>研究版</small>');
+}
+
 // Fixed, public aggregate comes only into the presentation bundle. No model input.
 function relayAudit(){
  if(at)return '';
@@ -853,7 +897,7 @@ function relayAudit(){
    '<div class="relay-grid">'+v.fills.map(([d,k,n,r])=>item(d,k==='old'?'原 · '+n:'新 · '+n,per(r))).join('')+'</div>'+
    note('09:40 检查后按下一根五分钟线开盘取价。次日分批模拟退出，10:00 清余仓。仓位 2.5% 或 5%，买卖各扣 0.10%。未模拟盘口、公告和同线核验。均盈除以平均亏幅，无亏损时不估算。')+'</details>'+
    note('旧版为最高可换手板先封稳基准。新版区分龙头、同层承接和低位扩散。7 天原始快照，其余用归档重建。规则在本月内调整，尚无独立样本验证。')+'</div>';
- return panel('龙头排序复测',desc,'<small>仅研究</small>');
+ return relay22Audit()+panel('上版龙头排序复测',desc,'<small>仅研究</small>');
 }
 
 function studyAudit(){

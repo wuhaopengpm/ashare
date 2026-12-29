@@ -1,7 +1,7 @@
 // Scope is the Pages project only. Store a complete, versioned shell, never stream data or quotes.
-const version='ashare-shell-b86c82a64ba279bb';
+const version='ashare-shell-faf730917b826366';
 const root=new URL(self.registration.scope);
-const shell=["./", "static/live/mark.svg", "static/live/desk.js?v=132ef03a2e3a", "static/live/market.js?v=ee3970baf844", "static/live/style.css?v=f12fa2042ad5"].map(path=>new URL(path,root).href);
+const shell=["./", "static/live/mark.svg", "static/live/desk.js?v=deeec2153bb8", "static/live/market.js?v=6f9c1d7839a7", "static/live/style.css?v=1beebad55785"].map(path=>new URL(path,root).href);
 self.addEventListener('install',event=>{
  event.waitUntil(caches.open(version).then(cache=>cache.addAll(shell.map(url=>
    new Request(url,{cache:'reload',credentials:'omit',redirect:'error'})))));
