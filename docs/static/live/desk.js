@@ -25,6 +25,44 @@ const opt={direction:'industries',period:'flow',order:'default',level:'主板',t
 let Z,A,R,P,at='',modal='',selected='',timeline,validation,comparison,ws,ok=false,lastSeen=0,lastPing=0,serverOffset=0,version=-1,loading=false,pending=false,toastTimer,benchError='',auditBusy=false;
 const route=()=>location.hash.slice(1)||'home';
 // All files are relative to this Pages project. No RPC, login or order path.
+if('serviceWorker' in navigator && window.isSecureContext){
+ navigator.serviceWorker.register('./sw.js',{scope:'./',updateViaCache:'none'}).catch(()=>{});
+}
+let ppCached=false;
+async function ppBytes(name,tag){
+ const uri=new URL('data/'+name,document.baseURI);
+ const isIndex=name==='manifest.json';
+ const store=await (async()=>{try{return await caches.open('ashare-public-packets-v1')}catch{return null}})();
+ const key=uri.href+(isIndex?'':'?v='+tag);
+ const cached=await store?.match(key).catch(()=>null);
+ if(cached&&!isIndex)return cached.arrayBuffer();
+ if(!navigator.onLine&&cached){ppCached=true;return cached.arrayBuffer()}
+ uri.searchParams.set('v',tag);
+ const ctl=new AbortController(),timer=setTimeout(()=>ctl.abort(),cached?3500:25000);
+ try{
+  const r=await fetch(uri,{cache:'no-cache',redirect:'error',credentials:'omit',signal:ctl.signal});
+  if(!r.ok)throw Error('未取得公开快照');
+  const body=await r.arrayBuffer();
+  if(isIndex){
+   const m=JSON.parse(new TextDecoder().decode(body));
+   if(!m?.office||!m.ref||!m.latest||!m.synced_at)throw Error('快照正在更新');
+   ppCached=false;
+  }
+  if(store){
+   try{
+    await store.put(key,new Response(body));
+    if(!isIndex)for(const old of await store.keys()){
+     if(old.url.startsWith(uri.origin+uri.pathname+'?v=')&&old.url!==key)await store.delete(old);
+    }
+   }catch{}
+  }
+  return body;
+ }catch(err){
+  if(!cached)throw err;
+  ppCached=true;
+  return cached.arrayBuffer();
+ }finally{clearTimeout(timer)}
+}
 let ppWorker, ppCounter=0, ppJobs=new Map(), ppRef='', ppPrior='', ppSession=new Map();
 let ppIndex, ppNext=0, ppFetching, ppPacket, ppSnapshot, ppFirst=true, ppLive, ppError='';
 const ppAt=s=>s?.slice(0,19)?.replace('T',' ')||'—';
@@ -32,22 +70,17 @@ function ppBanner(msg){
  const el=$('#mobile-source');
  if(!el)return;
  if(msg)el.dataset.msg=msg;
- el.textContent=(el.dataset.msg||'正在核对行情')+'　·　'+(ppIndex?'计划同步 '+ppAt(ppIndex.synced_at).slice(5):'等待计划同步');
+ el.textContent=(navigator.onLine?(el.dataset.msg||'正在核对行情'):'离线 · 仅回看，非实时')+'　·　'+(ppIndex?(ppCached?'计划缓存 ':'计划同步 ')+ppAt(ppIndex.synced_at).slice(5):'等待计划同步');
 }
+window.addEventListener('offline',()=>{ppCached=true;ppNext=0;ppBanner('离线 · 仅回看已保存数据')});
+window.addEventListener('online',()=>{ppNext=0;ppBanner('网络已恢复 · 正在重新核对')});
 async function ppRead(name,tag){
- const ctl=new AbortController(), timer=setTimeout(()=>ctl.abort(),25000);
- try{
-  const uri=new URL('data/'+name,document.baseURI);
-  uri.searchParams.set('v',tag);
-  const r=await fetch(uri,{cache:'no-cache',redirect:'error',credentials:'omit',signal:ctl.signal});
-  if(!r.ok)throw Error('未取得公开快照');
-  const bytes=new Uint8Array(await r.arrayBuffer());
-  if(bytes[0]===31&&bytes[1]===139){
-   if(!globalThis.DecompressionStream)throw Error('浏览器暂不支持行情包解压，请升级浏览器');
-   return await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).json();
-  }
-  return JSON.parse(new TextDecoder().decode(bytes));
- }finally{clearTimeout(timer)}
+ const bytes=new Uint8Array(await ppBytes(name,tag));
+ if(bytes[0]===31&&bytes[1]===139){
+  if(!globalThis.DecompressionStream)throw Error('浏览器暂不支持行情包解压，请升级浏览器');
+  return new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).json();
+ }
+ return JSON.parse(new TextDecoder().decode(bytes));
 }
 function ppManifest(){
  if(ppFetching)return ppFetching;
@@ -60,7 +93,7 @@ function ppManifest(){
   return ppIndex;
  }).catch(e=>{
   ppNext=Date.now()+15000;
-  if(ppIndex)return ppIndex;
+  if(ppIndex){ppCached=true;ppBanner();return ppIndex;}
   throw e;
  }).finally(()=>{ppFetching=null});
  return ppFetching;
@@ -105,6 +138,7 @@ async function ppSaved(m){
  return packet;
 }
 function ppRun(m){
+ if(!navigator.onLine)return Promise.reject(Error('离线，仅显示缓存'));
  if(ppLive)return ppLive;
  ppLive=(async()=>{
   const payload={};
@@ -899,7 +933,7 @@ function cloudPlanExtras(){
     btn('download','导出五模块摘要'))+'</div>'+panel('重点公告与证据',news());
 }
 async function refreshOffice(){
- if(officeBusy||at||document.hidden||!navigator.onLine)return;
+ if(officeBusy||at||document.hidden||(!navigator.onLine&&dailyOffice))return;
  officeBusy=true;
  const seq=++officeToken;
  try{
@@ -1098,7 +1132,7 @@ async function refreshQuote(){
 function getCard(){if(Z?.review&&!at)cloudReceipt=Z.review;drawCloud()}
 let checking=false;
 async function connect(){
- if(checking||document.hidden||at||!navigator.onLine)return;
+ if(checking||document.hidden||at||(!navigator.onLine&&Z))return;
  checking=true;
  try{
   await load();
