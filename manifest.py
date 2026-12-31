@@ -59,6 +59,9 @@ def generate():
 
 if __name__ == '__main__':
     if '--restore' in sys.argv:
+        from sync import unpack, backfill_ohl
+        seed = unpack(DATA/'ref.json.gz')
         restore()
+        backfill_ohl(DATA.parent, seed)
     else:
         generate()

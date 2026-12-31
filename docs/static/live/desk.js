@@ -28,6 +28,127 @@ const route=()=>location.hash.slice(1)||'home';
 if('serviceWorker' in navigator && window.isSecureContext){
  navigator.serviceWorker.register('./sw.js',{scope:'./',updateViaCache:'none'}).catch(()=>{});
 }
+// Display-only OHLC. Never reconstruct a candle from a return or previous close.
+const KChart=(()=>{
+  const up='#cf3c38', down='#00856a', flat='#657585';
+  const price=x=>Number.isFinite(x)?x.toFixed(2):'—';
+  const color=d=>d>0?up:d<0?down:flat;
+  const money=x=>!(x>0)?'—':x>=1e8?price(x/1e8)+'亿':price(x/1e4)+'万';
+  const valid=b=>!!b&&[b.open,b.high,b.low,b.close].every(n=>Number.isFinite(n)&&n>0)
+    &&b.low<=Math.min(b.open,b.close)&&b.high>=Math.max(b.open,b.close);
+  function history(code,dates,days,frame){
+    const byDate=new Map(days.filter(d=>d.market_closed&&d.date<frame.date).map(d=>[d.date,d]));
+    return dates.map(date=>{
+      if(date===frame.date){
+        const q=frame.quotes[code];
+        if(!q||q.at?.slice(0,10)!==date||q.stale||q.conflict||q.suspended||q.volume===0||
+          !(q.amount>0)||frame.phase==='auction')return {date};
+        return {date,open:q.open,high:q.high,low:q.low,close:q.price,amount:q.amount,pct:q.pct,
+          partial:!frame.closedVerified};
+      }
+      const d=byDate.get(date),t=d?.ticks?.[code];
+      if(!t||!(t[2]>0))return {date};
+      const [open,high,low]=d.ohl?.[code]||[];
+      return {date,open,high,low,close:t[0],pct:t[1],amount:t[2]};
+    });
+  }
+  function mount(el,series,trade){
+    if(!el)return;
+    el.replaceChildren();
+    const count=series[0]?.bars.length;
+    if(!count){el.textContent='暂无日线数据';return}
+    const width=460,left=63,right=21,top=trade?34:14,bottom=trade?176:168;
+    const vol=bottom+(trade?36:16),base=vol+38,step=(width-left-right)/count;
+    const cx=i=>left+(i+.5)*step;
+    const cards=series.map(({name,bars})=>{
+      const panel=document.createElement('div');
+      panel.className='kc';
+      el.append(panel);
+      const ok=bars.filter(valid);
+      if(!ok.length){
+        panel.textContent=name+' · 开高低收数据不完整，暂无日K';
+        return null;
+      }
+      const hi=Math.max(...ok.map(b=>b.high)),lo=Math.min(...ok.map(b=>b.low));
+      const pad=Math.max((hi-lo)*.075,hi===lo?hi*.015:.005);
+      const y=p=>top+(hi+pad-p)/(hi-lo+2*pad)*(bottom-top);
+      const peak=Math.max(1,...ok.map(b=>b.amount||0)),w=Math.min(25,step*.58);
+      let svg='<rect class="kc-band" y="2" width="'+step+'" height="'+base+'" fill="#718f9317"/>';
+      for(let k=0;k<=3;k++){
+        const p=hi+pad-(hi-lo+2*pad)*k/3;
+        svg+='<path d="M'+left+' '+y(p)+'H'+(width-right)+'" stroke="#e4e9e8"/>'+
+          '<text x="'+(left-8)+'" y="'+(y(p)+4)+'" text-anchor="end">'+price(p)+'</text>';
+      }
+      svg+='<path d="M'+left+' '+base+'H'+(width-right)+'" stroke="#ccd5d4"/>'+
+        '<text x="9" y="'+(vol+20)+'">成交额</text>';
+      const labels=new Set(Array.from({length:Math.min(5,count)},(_,i)=>Math.round((count-1)*i/Math.max(1,Math.min(4,count-1)))));
+      bars.forEach((b,i)=>{
+        const x=cx(i);
+        if(labels.has(i)&&/^\d{4}-\d{2}-\d{2}$/.test(b.date))
+          svg+='<text x="'+x+'" y="'+(base+20)+'" text-anchor="middle">'+b.date.slice(5).replace('-','/')+'</text>';
+        if(!valid(b)){
+          svg+='<text class="kc-gap" x="'+x+'" y="'+((top+bottom)/2)+'" text-anchor="middle">缺</text>';
+          return;
+        }
+        const rising=b.close>b.open,tone=color(b.close-b.open),h=Math.abs(y(b.close)-y(b.open));
+        const v=(b.amount||0)/peak*(base-vol);
+        svg+='<g class="kc-bar" stroke="'+tone+'" stroke-width="1.7">'+
+          '<path d="M'+x+' '+y(b.high)+'V'+y(b.low)+'"/>'+
+          (h<1?'<path d="M'+(x-w/2)+' '+y(b.close)+'h'+w+'"/>':
+           '<rect x="'+(x-w/2)+'" y="'+Math.min(y(b.open),y(b.close))+'" width="'+w+'" height="'+h+'" fill="'+(rising?'#fff':tone)+'"/>')+
+          '</g><rect x="'+(x-w/2)+'" y="'+(base-v)+'" width="'+w+'" height="'+v+'" fill="'+tone+'" opacity=".69"/>';
+        if(trade&&(b.date===trade.entry||b.date===trade.exit)){
+          const buy=b.date===trade.entry,m=buy?up:down,py=y(buy?trade.buy:trade.sell);
+          const my=buy?y(b.low)+19:y(b.high)-19;
+          svg+='<g class="kc-trade" fill="'+m+'"><path d="M'+x+' '+py+'V'+my+'" stroke="'+m+'" stroke-dasharray="3 2"/>'+
+            '<circle cx="'+x+'" cy="'+py+'" r="4.2" stroke="white" stroke-width="1.5"/><circle cx="'+x+'" cy="'+my+'" r="10"/>'+
+            '<text x="'+x+'" y="'+(my+4.5)+'" fill="white" font-weight="bold" text-anchor="middle">'+(buy?'B':'S')+'</text></g>';
+        }
+      });
+      panel.innerHTML='<div class="kc-head"><b></b><span></span><strong></strong><small></small></div>'+
+        '<div class="kc-ohl"></div><svg role="slider" aria-valuemin="1" aria-valuemax="'+count+'" tabindex="0" viewBox="0 0 '+width+' '+(base+26)+'">'+
+        svg+'<path class="kc-guide" stroke="#819393" stroke-dasharray="3 3" opacity=".7" d="M0 2V'+base+'"/></svg>';
+      panel.querySelector('b').textContent=name;
+      const graph=panel.querySelector('svg');
+      graph.setAttribute('aria-label',name+' 日K，左右键切换交易日');
+      function point(e){
+        const rect=graph.getBoundingClientRect();
+        show(Math.floor(((e.clientX-rect.left)*width/rect.width-left)/step));
+      }
+      graph.onpointerdown=graph.onpointermove=point;
+      graph.onkeydown=e=>{
+        if(e.key==='ArrowLeft'||e.key==='ArrowRight'){
+          e.preventDefault();
+          show(index+(e.key==='ArrowLeft'?-1:1));
+        }
+      };
+      return i=>{
+        const b=bars[i],delta=panel.querySelector('strong');
+        panel.querySelector('.kc-band').setAttribute('x',left+i*step);
+        panel.querySelector('.kc-guide').setAttribute('transform','translate('+cx(i)+' 0)');
+        panel.querySelector('span').textContent=b.date+(b.partial?' 快照':'');
+        delta.textContent=Number.isFinite(b.pct)?(b.pct>0?'+':'')+price(b.pct)+'%':'';
+        delta.style.color=color(b.pct);
+        panel.querySelector('small').textContent='额 '+money(b.amount);
+        const info=panel.querySelector('.kc-ohl');
+        info.innerHTML=valid(b)?['开','高','低','收'].map((label,j)=>'<span>'+label+' <b>'+price([b.open,b.high,b.low,b.close][j])+'</b></span>').join(''):'该日数据不全，未绘制蜡烛';
+        graph.setAttribute('aria-valuenow',i+1);
+        graph.setAttribute('aria-valuetext',b.date+' '+info.textContent);
+      };
+    });
+    let index=-1;
+    function show(i){
+      i=Math.max(0,Math.min(count-1,i));
+      if(i===index)return;
+      index=i;
+      cards.forEach(f=>f?.(i));
+    }
+    const entry=trade?series[0].bars.findIndex(b=>b.date===trade.entry):-1;
+    show(entry<0?count-1:entry);
+  }
+  return {mount,history,valid};
+})();
+
 // Only anonymized results from closed research accounts.
 const trendPreEvidence=(()=>{
   const samples={"recent_5_3":{"signals":11,"closed":4,"hits":0,"hit_rate":0.0,"realized10":0,"win_rate":25.0,"payoff":0.3895005525318309,"avg":-2.069340569446446,"dd":0.2434491736102551,"nav_pct":-0.10267499999999898,"first":"2026-12-01","last":"2026-12-30"},"recent_5_5":{"signals":11,"closed":4,"hits":0,"hit_rate":0.0,"realized10":0,"win_rate":0.0,"payoff":null,"avg":-3.317117565860808,"dd":0.39557065032270744,"nav_pct":-0.2830293333333323,"first":"2026-12-01","last":"2026-12-30"},"recent_10_3":{"signals":5,"closed":0,"hits":0,"hit_rate":null,"realized10":0,"win_rate":null,"payoff":null,"avg":null,"dd":null,"nav_pct":0.0,"first":"2026-12-01","last":"2026-12-30"},"recent_10_5":{"signals":5,"closed":0,"hits":0,"hit_rate":null,"realized10":0,"win_rate":null,"payoff":null,"avg":null,"dd":null,"nav_pct":0.0,"first":"2026-12-01","last":"2026-12-30"},"all_5_3":{"signals":394,"closed":112,"hits":8,"hit_rate":7.142857142857143,"realized10":4,"win_rate":42.857142857142854,"payoff":1.3851075504321484,"avg":0.062342525098959295,"dd":1.2617877604873873,"nav_pct":0.15451100000003257,"first":"2025-01-02","last":"2026-12-30"},"all_5_5":{"signals":394,"closed":112,"hits":13,"hit_rate":11.607142857142858,"realized10":4,"win_rate":42.857142857142854,"payoff":0.993710439588146,"avg":-0.6196048691168373,"dd":3.1838901737948677,"nav_pct":-2.4685379999999704,"first":"2025-01-02","last":"2026-12-30"},"all_10_3":{"signals":135,"closed":35,"hits":1,"hit_rate":2.857142857142857,"realized10":1,"win_rate":25.714285714285715,"payoff":1.4399403173855465,"avg":-1.0934890294488144,"dd":1.3522788179702983,"nav_pct":-0.5614873333333223,"first":"2025-01-08","last":"2026-12-30"},"all_10_5":{"signals":135,"closed":34,"hits":3,"hit_rate":8.823529411764707,"realized10":2,"win_rate":41.1764705882353,"payoff":0.8892767938992023,"avg":-1.1678031970513163,"dd":1.6757632184700944,"nav_pct":-0.3829029999999866,"first":"2025-01-08","last":"2026-12-30"},"2025_5_3":{"signals":199,"closed":54,"hits":5,"hit_rate":9.25925925925926,"realized10":2,"win_rate":48.148148148148145,"payoff":1.3797032669782932,"avg":0.3988058630391991,"dd":0.8172726155699417,"nav_pct":0.6467310000000167,"first":"2025-01-02","last":"2025-12-31"},"2025_5_5":{"signals":199,"closed":54,"hits":6,"hit_rate":11.11111111111111,"realized10":2,"win_rate":48.148148148148145,"payoff":1.0155974679049424,"avg":-0.10461908375106105,"dd":1.4825076133818782,"nav_pct":-0.42169399999998497,"first":"2025-01-02","last":"2025-12-31"},"2025_10_3":{"signals":67,"closed":20,"hits":1,"hit_rate":5.0,"realized10":1,"win_rate":40.0,"payoff":1.4168214456391162,"avg":-0.09533309825221889,"dd":0.39473928714088835,"nav_pct":0.3943936666666732,"first":"2025-01-08","last":"2025-12-31"},"2025_10_5":{"signals":67,"closed":19,"hits":2,"hit_rate":10.526315789473685,"realized10":2,"win_rate":42.10526315789474,"payoff":1.026964558367369,"avg":-0.6766942486218195,"dd":0.6771052309781256,"nav_pct":0.340008666666673,"first":"2025-01-08","last":"2025-12-31"},"2026_5_3":{"signals":195,"closed":57,"hits":3,"hit_rate":5.2631578947368425,"realized10":2,"win_rate":36.8421052631579,"payoff":1.4688136270711898,"avg":-0.259299616223061,"dd":1.1417066231425244,"nav_pct":-0.5064943333333183,"first":"2026-01-05","last":"2026-12-30"},"2026_5_5":{"signals":195,"closed":57,"hits":7,"hit_rate":12.280701754385966,"realized10":2,"win_rate":36.8421052631579,"payoff":1.0643301121969166,"avg":-1.1522831101076314,"dd":2.824984143630882,"nav_pct":-2.1164179999999844,"first":"2026-01-05","last":"2026-12-30"},"2026_10_3":{"signals":68,"closed":15,"hits":0,"hit_rate":0.0,"realized10":0,"win_rate":6.666666666666667,"payoff":1.855776636340193,"avg":-2.4243636043776084,"dd":0.9849377608651899,"nav_pct":-0.9540136666666625,"first":"2026-01-05","last":"2026-12-30"},"2026_10_5":{"signals":68,"closed":15,"hits":1,"hit_rate":6.666666666666667,"realized10":0,"win_rate":40.0,"payoff":0.7594627361358338,"avg":-1.7898745317286788,"dd":1.0665787431727414,"nav_pct":-0.7229116666666596,"first":"2026-01-05","last":"2026-12-30"}};
@@ -69,6 +190,7 @@ const trendPreEvidence=(()=>{
 // Reference and matches stay in this tab and never enter a trading plan.
 const TrendPanel = (() => {
   let chartReadout, worker, job=0, timer, refTag='', currentFrame=null, previousRun='', result=null;
+  let view='candle', candleDays=[];
   let mode='pre', period=5, manual='', anchor='', comparison='', directory=[], typed='', focusIndex=-1;
   const filters={sameBoard:false,sameIndustry:false};
   const normal=s=>String(s??'').normalize('NFKC').trim().replace(/\s/g,'').toUpperCase();
@@ -218,6 +340,7 @@ const TrendPanel = (() => {
         const ref=await ppReference(tag);
         if(!pending())return;
         const {days,holidays,exchangeMonths,remoteYears}=ref;
+        candleDays=days;
         payload.history={days:days.map(({date,at,ticks,market_closed})=>({date,at,ticks,market_closed})),
           holidays,exchangeMonths,remoteYears};
       }
@@ -314,9 +437,16 @@ const TrendPanel = (() => {
       <div class="tr-top"><h2>走势对照</h2>${m?`<span class="tr-score">相似度 <b>${fmt(m.score,1)}</b> 分</span>`:'<small>仅显示参照股</small>'}</div>
       ${a.boot?`<div class="tr-start"><b>${esc(a.name)}</b> ${esc(a.boot.date)} 启动，至今 ${sign(a.boot.gain,pct(a.boot.gain,1))} · 现价 ${fmt(a.boot.todayPrice)}</div>`:''}
       <div class="tr-legends">${cards}</div>
+      <div class="kc-tools"><div class="tr-seg" role="group" aria-label="图表类型">
+        <button data-tr-view="candle" aria-pressed="${view==='candle'}">日K</button>
+        <button data-tr-view="line" aria-pressed="${view==='line'}">涨跌幅折线</button>
+      </div><small>${view==='candle'?'不复权 · 滑动查看':'累计涨跌幅对照'}</small></div>
+      <div id="tr-candles" ${view==='line'?'hidden':''}></div>
+      <div id="tr-line-view" ${view==='candle'?'hidden':''}>
       ${plot(a,b)}
       <div id="tr-readout" class="tr-caption"></div>
       <small class="tr-caption">以期初为 0% · ${result.closed?'完整收盘数据':'今日为快照，量能只比较此前完整交易日'}</small>
+      </div>
       ${foot}</section>`;
   }
   function ranking(a,rows){
@@ -358,6 +488,9 @@ const TrendPanel = (() => {
     comparison=row?.stock.code||'';
     const options=chosen?'':`<div class="tr-anchors">${groups.map(card).join('')}</div>`;
     target.innerHTML=options+`<div class="tr-grid">${comparisonView(group.stock,row)}${ranking(group.stock,group.rows)}</div>`+slot;
+    if(view==='candle')KChart.mount($('#tr-candles'),[group.stock,row?.stock].filter(Boolean).map(s=>({
+      name:s.name,bars:KChart.history(s.code,s.boot?.dates||result.dates,candleDays,Z)
+    })));
     const strip=$('.tr-anchors'),picked=strip?.querySelector('[aria-pressed=true]');
     if(picked && strip.scrollWidth>strip.clientWidth){
       const offset=picked.getBoundingClientRect().left-strip.getBoundingClientRect().left;
@@ -389,6 +522,7 @@ const TrendPanel = (() => {
     if(!e.target.closest('.tr-input'))closeList();
     if(!el)return;
     const d=el.dataset;
+    if(d.trView){view=d.trView;draw();return}
     if(el.id==='tr-backtest'){
       $('#tr-validation')?.scrollIntoView({block:'start'});
       return;
@@ -476,7 +610,9 @@ function ppManifest(){
  if(ppIndex&&Date.now()<ppNext)return Promise.resolve(ppIndex);
  ppFetching=ppRead('manifest.json',Math.floor(Date.now()/60000)).then(m=>{
   if(!m?.office||!m.synced_at||!m.ref||!m.latest)throw Error('公开快照不完整');
-  if(!ppIndex||m.synced_at>ppIndex.synced_at)ppIndex=m;
+  // A history-only backfill can publish new ranges at the same quote timestamp.
+  if(!ppIndex||m.synced_at>ppIndex.synced_at||
+     (m.synced_at===ppIndex.synced_at&&m.latest===ppIndex.latest&&m.ref!==ppIndex.ref))ppIndex=m;
   ppNext=Date.now()+90000;
   ppBanner();
   return ppIndex;
@@ -526,15 +662,30 @@ async function ppSaved(m){
  ppPacket=packet;
  return packet;
 }
-// Share only concurrent downloads. The worker receives a clone, never the UI's history.
+// Reuse one verified reference per digest. postMessage gives the worker a clone.
 let pendingReference;
 function ppReference(tag){
  if(pendingReference?.tag===tag)return pendingReference.promise;
- const promise=ppRead('ref.json.gz',tag).finally(()=>{
+ const promise=ppRead('ref.json.gz',tag).catch(err=>{
   if(pendingReference?.promise===promise)pendingReference=null;
+  throw err;
  });
  pendingReference={tag,promise};
  return promise;
+}
+async function ppCandles(code){
+ const node=$('#stock-daily'),frame=Z,tag=ppIndex?.ref;
+ if(!node||!tag)return;
+ node.textContent='日K 加载中…';
+ try{
+  const {days}=await ppReference(tag);
+  if(!node.isConnected||frame!==Z)return;
+  const dates=days.filter(d=>d.market_closed&&d.date<frame.date).map(d=>d.date);
+  dates.push(frame.date);
+  const bars=KChart.history(code,dates.slice(-15),days,frame);
+  node.innerHTML='<div class="kc-tools"><b>日K</b><small>不复权 · 滑动查看每日行情</small></div><div></div>';
+  KChart.mount(node.lastElementChild,[{name:frame.quotes[code]?.name||code,bars}]);
+ }catch{node.textContent='日K 暂不可用，仍可查看分时走势'}
 }
 function ppRun(m){
  if(!navigator.onLine)return Promise.reject(Error('离线，仅显示缓存'));
@@ -781,7 +932,7 @@ function stockDetail(c){
  const x=q(c),d={first_seal:src?.first_seal,last_seal:src?.last_seal,open_count:src?.zbc,...detail(c)},f=A.focus?.[c],b=A.business?.[c],bars=Z.minutes[c]||[],p=P.items.find(i=>i.code===c),peer=A.tiers.concat(A.other_tiers).find(t=>t.strength.includes(c));
  if(!x.name)return empty('本时点无该证券有效报价。');
  return `<button class="tr-from-stock" data-tr-use="${esc(c)}">以${n(c)}为参照找相似股 ↗</button><div class="top"><h1>${fmt(x.price)}　${sign(x.pct)}</h1>${tag(c)}${legend}</div>
- <div class="item">${spark(c,true)}${bars.length?`<div class="flex small"><span>${bars[0][0]}</span><span>分时高 ${fmt(x.high)} · 低 ${fmt(x.low)}</span><span>${bars.at(-1)[0]}</span></div>`:''}</div>
+ <div id="stock-daily"></div><div class="item">${spark(c,true)}${bars.length?`<div class="flex small"><span>${bars[0][0]}</span><span>分时高 ${fmt(x.high)} · 低 ${fmt(x.low)}</span><span>${bars.at(-1)[0]}</span></div>`:''}</div>
  <div class="metrics">${box('开盘 / 昨收',fmt(x.open)+' / '+fmt(x.preclose))}${box('分时均价',fmt(x.vwap))}${box('换手率',pct(x.hs,2,false))}${box('成交额',money(x.amount))}${box('买一',fmt(x.bid),`${x.bid_size??'—'} 股`)}${box('卖一',fmt(x.ask),`${x.ask_size??'—'} 股`)}${box('大单净额',sign(x.flow,money(x.flow)),tm(x.flow_at))}${box('涨停价',fmt(x.limit))}</div>
  ${Z.phase==='auction'?note(`试撮价 ${fmt(x.indicative)} · 匹配量 ${x.matched??'—'} · 未匹配 ${x.unmatched??'—'} ${esc(x.side)}。实际开盘价待撮合。`):''}
  <div class="divider"><h3>${role(c)}　${esc(f?.label)}</h3>
@@ -830,6 +981,7 @@ function popup(type,v='',update=false){
  $('#title').innerHTML=title;body.innerHTML=html;
  if(!dialog.open)dialog.showModal();
  dialog.scrollTop=update?scroll:0;
+ if(type==='stock')ppCandles(v);
  if(type==='search')$('#search').focus();if(type==='stock'&&!at)refreshQuote();
 }
 function render(){

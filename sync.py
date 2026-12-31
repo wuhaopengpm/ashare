@@ -172,6 +172,16 @@ def office_state(raw):
     return obj
 
 
+def candle(values, close):
+    """Only explicit OHLC. An unchanged valid one-price day is legitimate."""
+    if not isinstance(values, list) or len(values) != 3:
+        return False
+    if not all(type(v) in (int, float) and math.isfinite(v) and v > 0 for v in [*values, close]):
+        return False
+    op, hi, lo = values
+    return lo <= min(op, close) <= max(op, close) <= hi
+
+
 def daily(d):
     fields = 'date at up down flat turnover zt zb dt indexes acceptance'
     result = public(pick(d, fields))
@@ -190,8 +200,27 @@ def daily(d):
                        and q[0] > 0 and q[2] >= 0}
     if len(result['ticks']) < 3000:
         raise ValueError('Insufficient daily volume coverage')
+    # Keep the stable three-field ticks contract for the research workers.
+    ranges = d.get('ohl') or {}
+    if d.get('quotes'):
+        ranges = quote_ranges(d, result['ticks'])
+    result['ohl'] = {c: ranges[c] for c, tick in result['ticks'].items()
+                     if tick[2] > 0 and candle(ranges.get(c), tick[0])}
     result['market_closed'] = True
     return result
+
+
+def quote_ranges(d, ticks):
+    ranges = {}
+    for c, q in d['quotes'].items():
+        if (c not in ticks or ticks[c][0] != q.get('price') or ticks[c][2] <= 0
+                or any(q.get(k) for k in ('conflict', 'stale', 'suspended'))
+                or q.get('volume') == 0 or (q.get('at') or '')[:10] != d['date']):
+            continue
+        values = [q.get(k) for k in ('open', 'high', 'low')]
+        if candle(values, ticks[c][0]):
+            ranges[c] = values
+    return ranges
 
 
 def historical(day):
@@ -202,6 +231,36 @@ def historical(day):
         if d['at'] == t and d['date'] == day and d.get('closedVerified') and d['phase'] == 'closed':
             return daily(d)
     raise ValueError('Missing historical close '+day)
+
+
+def backfill_ohl(out, seed=None):
+    """Migrate legacy closes once. Do not change daily ticks, ranking or snapshot dates."""
+    path = Path(out)/'data/ref.json.gz'
+    ref = unpack(path)
+    pending = [r for r in ref['days'] if not r.get('ohl') and r.get('market_closed')]
+    if not pending:
+        return
+    known = {r['date']: r for r in (seed or {}).get('days', []) if r.get('market_closed')}
+    for row in pending:
+        src = known.get(row['date'], {})
+        row['ohl'] = {c: v for c, v in src.get('ohl', {}).items() if c in row['ticks']
+                      and row['ticks'][c][0] == src['ticks'][c][0] and row['ticks'][c][2] > 0
+                      and candle(v, row['ticks'][c][0])}
+    pending = [r for r in pending if not r['ohl']]
+    with concurrent.futures.ThreadPoolExecutor(3) as pool:
+        jobs = {pool.submit(historical, r['date']): r for r in pending}
+        for job in concurrent.futures.as_completed(jobs):
+            row = jobs[job]
+            try:
+                source = job.result()
+                if source['date'] != row['date']:
+                    continue
+                row['ohl'] = {c: v for c, v in source['ohl'].items() if c in row['ticks']
+                              and row['ticks'][c][0] == source['ticks'][c][0] and row['ticks'][c][2] > 0}
+                print('OHLC', row['date'], len(row['ohl']))
+            except (OSError, ValueError, KeyError, TypeError):
+                print('OHLC incomplete', row['date'])
+    persist(path, encode(ref))
 
 
 def exchange_month(month):
