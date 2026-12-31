@@ -17,7 +17,7 @@ function sessionShift(day,delta,ref){
  return null;
 }
 
-// Same-session comparisons only. The caller supplies the contiguous trading calendar.
+// The caller supplies a contiguous calendar ending immediately before the snapshot.
 const TrendModel = (() => {
   const boards = [['主板', /^(00[0-3]|60[0135])\d{3}$/, 10], ['创业板', /^30[0-2]\d{3}$/, 20],
     ['科创板', /^68[89]\d{3}$/, 20], ['北交所', /^92\d{4}$/, 30]];
@@ -103,10 +103,12 @@ const TrendModel = (() => {
     return 100 * Math.max(0,1-diff/Math.max(sizeA+sizeB,1));
   }
   function match(index,code,opts={}) {
-    const a = index.byCode.get(code), rows = [];
+    const a = opts.template || index.byCode.get(code), rows = [];
     if (!a) return rows;
     for (const b of index.byCode.values()) {
-      if (a === b || (opts.sameBoard && a.board !== b.board) ||
+      if (a.code === b.code || (opts.early && (!quiet(b) || b.pct >= 5 ||
+          b.amounts.reduce((x,y)=>x+y,0) < b.returns.length*1e8 || b.blocked)) ||
+          (opts.sameBoard && a.board !== b.board) ||
           (opts.sameIndustry && (!a.industry || a.industry !== b.industry))) continue;
       if (a.gain*b.gain < 0 || Math.min(Math.abs(a.gain),Math.abs(b.gain)) <
           .5*Math.max(Math.abs(a.gain),Math.abs(b.gain)) || (a.pct*b.pct < 0 && Math.abs(a.pct-b.pct) >= 4)) continue;
@@ -123,35 +125,81 @@ const TrendModel = (() => {
       const score = shape*.50 + rhythm*.35 + activity*.15;
       if (score >= 70) rows.push({stock:b,score,shape,rhythm,activity});
     }
-    return rows.sort((x,y) => y.score-x.score || y.stock.amount-x.stock.amount)
+    return rows.sort((x,y) => y.score-x.score || y.stock.amount-x.stock.amount || x.stock.code.localeCompare(y.stock.code))
       .slice(0,Math.max(0,opts.limit ?? 20));
   }
-  return {build,match};
+  const compound = rs => 100*(rs.reduce((x,y)=>x*(1+y/100),1)-1);
+  const quiet = s => s.returns.every(r=>r<7) && Math.abs(s.gain)<=(s.returns.length===5?8:12)+1e-8
+    && Math.abs(compound(s.returns.slice(-5)))<=8+1e-8;
+  function before(index, days, code, filters={}, limit=10) {
+    const n=index.dates.length;
+    if (![5,10].includes(n) || days.length<n+4) return {error:'启动前连续历史不足'};
+    const prior=days.slice(-n-4);
+    if (prior.some((d,i)=>!d.market_closed || !d.ticks ||
+        !(d.date < (prior[i+1]?.date||index.dates.at(-1))) ||
+        (d.at && (!Number.isFinite(clock(d.at,d.date)) || d.at.slice(11,16)<'15:00')) ||
+        (i>=5 && d.date!==index.dates[i-5]))) return {error:'启动前历史与行情未对齐'};
+    const leaders=[];
+    let unavailable=index.excluded.get(code)||'当前参照缺少有效报价。';
+    for (const s of (code ? [index.byCode.get(code)].filter(Boolean) : index.byCode.values())) {
+      if (!code && (s.board!=='主板'||s.pct<=0)) continue;
+      const r=s.returns.slice(-5), pos=r.findIndex(x=>x>=7);
+      if (pos<0) {unavailable='最近 5 日没有单日上涨至少 7% 的启动点。';continue}
+      const gain=compound(r.slice(pos));
+      if (!code && gain<18) continue;
+      // No price, amount, or return on/after the breakout is part of the template.
+      const sample=prior.slice(pos,pos+n), ticks=sample.map(d=>d.ticks[s.code]);
+      const cap=boards.find(b=>b[0]===s.board)[2];
+      if (ticks.some(t=>!t||!valid(t[0],t[1],t[2],cap))) {
+        unavailable='启动前缺少完整连续的量价记录。';continue;
+      }
+      const returns=ticks.map(t=>t[1]), amounts=ticks.map(t=>t[2]);
+      const template={...s,price:ticks.at(-1)[0],pct:returns.at(-1),amount:amounts.at(-1),
+        blocked:false,returns,amounts,series:returns.map((_,i)=>compound(returns.slice(0,i+1))),
+        gain:compound(returns),role:code?'自选参照':'涨幅领涨',
+        boot:{date:index.dates.at(pos-5),gain,dates:sample.map(d=>d.date),todayPrice:s.price}};
+      if (!quiet(template)) {unavailable='启动前已有明显波动，不符合蓄势范围。';continue}
+      leaders.push(template);
+    }
+    leaders.sort((a,b)=>b.boot.gain-a.boot.gain ||
+      index.byCode.get(b.code).amount-index.byCode.get(a.code).amount || a.code.localeCompare(b.code));
+    const groups=leaders.slice(0,4).map(stock=>({stock,rows:match(index,stock.code,{
+      ...filters,limit,template:stock,early:true,sameBoard:!code||filters.sameBoard})}));
+    return {groups:code?[]:groups,manual:code?groups[0]||null:null,unavailable:code&&!groups.length?unavailable:''};
+  }
+  return {build,match,before};
 })();
 
 // Dedicated, offline comparison worker. Never changes the view's quote or decision objects.
-let historyRef, snapshot, index, lengthKey;
-function trendRun({history, frame, period, code, filters}) {
+let historyRef, snapshot, index, lengthKey, historyWindow;
+function trendRun({history, frame, period, code, filters, mode='same'}) {
   if (history) historyRef = history;
   if (frame) snapshot = frame;
   const z = snapshot;
   if (!z?.quotes || !historyRef?.days || ![5,10].includes(period)) throw Error('快照不完整');
-  if (frame || history || period !== lengthKey || !index) {
+  const key=mode+'-'+period, pre=mode==='pre';
+  if (frame || history || key !== lengthKey || !index) {
     index = null;
     const records = new Map(historyRef.days.filter(d=>d.market_closed && d.ticks && d.date < z.date)
       .map(d=>[d.date,d]));
     let cursor = z.date;
     const days = [];
-    for (let i=1; i<period; i++) {
+    for (let i=1; i<period+(pre?5:0); i++) {
       cursor = sessionShift(cursor,-1,historyRef);
       if (!cursor || !records.has(cursor)) return {error:'缺少相邻交易日的收盘数据，未跨日拼接。'};
       days.unshift(records.get(cursor));
     }
     index = TrendModel.build(z,days,period);
-    lengthKey = period;
+    historyWindow=days;
+    lengthKey = key;
   }
   const {anchors,dates,poolSize,closed} = index;
   if (!poolSize) return {error:'本批报价与连续历史未能对齐，暂不展示匹配。'};
+  if (pre) {
+    const data=TrendModel.before(index,historyWindow,code,filters);
+    const count=[...index.byCode.values()].filter(s=>code||s.board==='主板').length;
+    return {dates,poolSize:count,closed,stamp:z.at,...data};
+  }
   const query = c=>TrendModel.match(index,c,{...filters,limit:10});
   const groups = anchors.map(stock=>({stock,rows:query(stock.code)}));
   const manual = code && index.byCode.get(code);

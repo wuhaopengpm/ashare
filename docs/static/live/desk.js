@@ -28,18 +28,64 @@ const route=()=>location.hash.slice(1)||'home';
 if('serviceWorker' in navigator && window.isSecureContext){
  navigator.serviceWorker.register('./sw.js',{scope:'./',updateViaCache:'none'}).catch(()=>{});
 }
+// Only anonymized results from closed research accounts.
+const trendPreEvidence=(()=>{
+  const samples={"recent_5_3":{"signals":11,"closed":4,"hits":0,"hit_rate":0.0,"realized10":0,"win_rate":25.0,"payoff":0.3895005525318309,"avg":-2.069340569446446,"dd":0.2434491736102551,"nav_pct":-0.10267499999999898,"first":"2026-12-01","last":"2026-12-30"},"recent_5_5":{"signals":11,"closed":4,"hits":0,"hit_rate":0.0,"realized10":0,"win_rate":0.0,"payoff":null,"avg":-3.317117565860808,"dd":0.39557065032270744,"nav_pct":-0.2830293333333323,"first":"2026-12-01","last":"2026-12-30"},"recent_10_3":{"signals":5,"closed":0,"hits":0,"hit_rate":null,"realized10":0,"win_rate":null,"payoff":null,"avg":null,"dd":null,"nav_pct":0.0,"first":"2026-12-01","last":"2026-12-30"},"recent_10_5":{"signals":5,"closed":0,"hits":0,"hit_rate":null,"realized10":0,"win_rate":null,"payoff":null,"avg":null,"dd":null,"nav_pct":0.0,"first":"2026-12-01","last":"2026-12-30"},"all_5_3":{"signals":394,"closed":112,"hits":8,"hit_rate":7.142857142857143,"realized10":4,"win_rate":42.857142857142854,"payoff":1.3851075504321484,"avg":0.062342525098959295,"dd":1.2617877604873873,"nav_pct":0.15451100000003257,"first":"2025-01-02","last":"2026-12-30"},"all_5_5":{"signals":394,"closed":112,"hits":13,"hit_rate":11.607142857142858,"realized10":4,"win_rate":42.857142857142854,"payoff":0.993710439588146,"avg":-0.6196048691168373,"dd":3.1838901737948677,"nav_pct":-2.4685379999999704,"first":"2025-01-02","last":"2026-12-30"},"all_10_3":{"signals":135,"closed":35,"hits":1,"hit_rate":2.857142857142857,"realized10":1,"win_rate":25.714285714285715,"payoff":1.4399403173855465,"avg":-1.0934890294488144,"dd":1.3522788179702983,"nav_pct":-0.5614873333333223,"first":"2025-01-08","last":"2026-12-30"},"all_10_5":{"signals":135,"closed":34,"hits":3,"hit_rate":8.823529411764707,"realized10":2,"win_rate":41.1764705882353,"payoff":0.8892767938992023,"avg":-1.1678031970513163,"dd":1.6757632184700944,"nav_pct":-0.3829029999999866,"first":"2025-01-08","last":"2026-12-30"},"2025_5_3":{"signals":199,"closed":54,"hits":5,"hit_rate":9.25925925925926,"realized10":2,"win_rate":48.148148148148145,"payoff":1.3797032669782932,"avg":0.3988058630391991,"dd":0.8172726155699417,"nav_pct":0.6467310000000167,"first":"2025-01-02","last":"2025-12-31"},"2025_5_5":{"signals":199,"closed":54,"hits":6,"hit_rate":11.11111111111111,"realized10":2,"win_rate":48.148148148148145,"payoff":1.0155974679049424,"avg":-0.10461908375106105,"dd":1.4825076133818782,"nav_pct":-0.42169399999998497,"first":"2025-01-02","last":"2025-12-31"},"2025_10_3":{"signals":67,"closed":20,"hits":1,"hit_rate":5.0,"realized10":1,"win_rate":40.0,"payoff":1.4168214456391162,"avg":-0.09533309825221889,"dd":0.39473928714088835,"nav_pct":0.3943936666666732,"first":"2025-01-08","last":"2025-12-31"},"2025_10_5":{"signals":67,"closed":19,"hits":2,"hit_rate":10.526315789473685,"realized10":2,"win_rate":42.10526315789474,"payoff":1.026964558367369,"avg":-0.6766942486218195,"dd":0.6771052309781256,"nav_pct":0.340008666666673,"first":"2025-01-08","last":"2025-12-31"},"2026_5_3":{"signals":195,"closed":57,"hits":3,"hit_rate":5.2631578947368425,"realized10":2,"win_rate":36.8421052631579,"payoff":1.4688136270711898,"avg":-0.259299616223061,"dd":1.1417066231425244,"nav_pct":-0.5064943333333183,"first":"2026-01-05","last":"2026-12-30"},"2026_5_5":{"signals":195,"closed":57,"hits":7,"hit_rate":12.280701754385966,"realized10":2,"win_rate":36.8421052631579,"payoff":1.0643301121969166,"avg":-1.1522831101076314,"dd":2.824984143630882,"nav_pct":-2.1164179999999844,"first":"2026-01-05","last":"2026-12-30"},"2026_10_3":{"signals":68,"closed":15,"hits":0,"hit_rate":0.0,"realized10":0,"win_rate":6.666666666666667,"payoff":1.855776636340193,"avg":-2.4243636043776084,"dd":0.9849377608651899,"nav_pct":-0.9540136666666625,"first":"2026-01-05","last":"2026-12-30"},"2026_10_5":{"signals":68,"closed":15,"hits":1,"hit_rate":6.666666666666667,"realized10":0,"win_rate":40.0,"payoff":0.7594627361358338,"avg":-1.7898745317286788,"dd":1.0665787431727414,"nav_pct":-0.7229116666666596,"first":"2026-01-05","last":"2026-12-30"}};
+  const value=(x,unit='',precision=2)=> x==null?'—':Number(x).toFixed(precision)+unit;
+  let selected='2026';
+  return function show(el,pre,n,custom){
+    if(!el||!pre)return;
+    const item=h=>samples[selected+'_'+n+'_'+h];
+    const a=item(3),b=item(5);
+    if(!a||!b){el.textContent='本窗口暂时没有已核验的回测。';return}
+    const row=(k,fn)=>'<div><span>'+k+'</span><b>'+fn(a)+'</b><b>'+fn(b)+'</b></div>';
+    const pct=v=>value(v,'%',1);
+    el.innerHTML=`<section class="card tr-proof">
+      <div class="tr-top"><h2>启动前 ${n} 日 · 历史模拟</h2><span>仅供观察</span></div>
+      <p>自动参照第 1 名 × 相似股第 1 名 · ${custom?'不适用于手选、筛选或其他参照':'不递补'}</p>
+      <div class="tr-tabs">${[['2025','2025'],['2026','2026'],['recent','近 22 日'],['all','全期']].map(
+        ([key,title])=>`<button data-tr-span="${key}" aria-pressed="${selected===key}">${title}</button>`).join('')}</div>
+      <p>${a.first} 至 ${a.last} · ${a.signals} 个匹配信号</p>
+      <div class="tr-stats">
+       <div><span>买入日算第 1 天</span><b>持有 3 天</b><b>持有 5 天</b></div>
+       ${row('模拟平仓',s=>s.closed+' 笔')}
+       ${row('盘中触及 +10%',s=>s.closed?pct(s.hit_rate)+' <small>'+s.hits+'/'+s.closed+'</small>':'—')}
+       ${row('到期净赚 ≥10%',s=>s.closed?s.realized10+' 笔':'—')}
+       ${row('费后胜率',s=>pct(s.win_rate))}
+       ${row('平均盈亏比',s=>value(s.payoff))}
+       ${row('单笔平均收益',s=>value(s.avg,'%'))}
+       ${row('账户最大回撤',s=>value(s.dd,'%'))}
+       ${row('账户净收益率',s=>s.closed?value(s.nav_pct,'%'):'—')}
+      </div>
+      <p class="tr-warn">2026 年检验未证明正期望。相似分只描述走势，不能当作上涨概率。</p>
+      <p>次日 09:40 确认，下一根 5 分钟线穿过限价才计。自可卖日起统计触及，到期 14:50 后按首价减一分模拟退出，限于该段价格范围。每根参与量不超 1%，不足整单则顺延。单边费用 0.1%。</p>
+      <p>沪深主板历史日线与 BaoStock 五分钟线。未还原逐笔排队、竞价或完整公告。未到期剔除。回撤按账户五分钟净值计算。无成交或缺少盈亏一侧时相应指标留空。</p>
+    </section>`;
+    el.querySelectorAll('[data-tr-span]').forEach(button=>button.onclick=()=>{
+      selected=button.dataset.trSpan;show(el,pre,n,custom);
+    });
+  };
+})();
 // Reference and matches stay in this tab and never enter a trading plan.
 const TrendPanel = (() => {
   let chartReadout, worker, job=0, timer, refTag='', currentFrame=null, previousRun='', result=null;
-  let period=10, manual='', anchor='', comparison='', directory=[], typed='', focusIndex=-1;
+  let mode='pre', period=5, manual='', anchor='', comparison='', directory=[], typed='', focusIndex=-1;
   const filters={sameBoard:false,sameIndustry:false};
   const normal=s=>String(s??'').normalize('NFKC').trim().replace(/\s/g,'').toUpperCase();
   const active=()=>route()==='trend' && !!$('#tr-results');
-  const state=()=>[period,manual,filters.sameBoard,filters.sameIndustry].join('/');
+  const state=()=>[mode,period,manual,filters.sameBoard,filters.sameIndustry].join('/');
   const stamp=()=>at?'历史回放':!navigator.onLine?'离线快照':Z.date<officeClock().slice(0,10)?'历史快照':
     Z.closedVerified?'核验收盘':Z.phase==='closed'?'收盘待核':(ppError||studyIssue||Date.now()-Date.parse(Z.at)>180000)?'延迟快照':'盘中快照';
   function controls(){
     $('#tr-auto').setAttribute('aria-pressed',String(!manual));
+    for(const el of main.querySelectorAll('[data-tr-mode]'))
+      el.setAttribute('aria-pressed',String(mode===el.dataset.trMode));
+    $('#tr-method').textContent=mode==='pre'
+      ? '用强势股启动前的 '+period+' 个交易日，对照其他股票截至当前的近 '+period+' 日走势。'
+      : '用同一批交易日，对照参照股与其他股票的近期走势。';
+    $('#tr-pre-guide').hidden=mode!=='pre';
+    $('#tr-backtest').hidden=mode!=='pre';
+    $('#tr-same-guide').hidden=mode!=='same';
     for(const el of main.querySelectorAll('[data-tr-period]'))
       el.setAttribute('aria-pressed',String(period===+el.dataset.trPeriod));
     for(const el of main.querySelectorAll('[data-tr-filter]'))
@@ -57,15 +103,25 @@ const TrendPanel = (() => {
         </div>
       </div></div>
       <div id="tr-message" role="status" hidden></div>
-      <div class="tr-options"><div class="tr-seg" aria-label="对比周期">
+      <div class="tr-options">
+        <div class="tr-seg tr-modes" role="group" aria-label="对照方式">
+          <button data-tr-mode="pre">启动前</button><button data-tr-mode="same">同期走势</button>
+        </div>
+        <div class="tr-seg" role="group" aria-label="对比周期">
         <button data-tr-period="5">近 5 日</button><button data-tr-period="10">近 10 日</button></div>
         <button data-tr-filter="board">同交易板</button><button data-tr-filter="industry">同行业</button>
-        <small id="tr-count"></small>
-      </div>
+        </div>
+      <div class="tr-method"><span id="tr-method"></span><small id="tr-count"></small></div>
+      <button id="tr-backtest" type="button">仅作形态观察 · 2026 年回测未验证正期望 <b>查看回测 ↓</b></button>
       <div id="tr-results"></div>
       <details class="tr-guide"><summary>如何匹配 · 仅供研究，相似度不代表胜率</summary>
-       <p>自动优先看本批情绪、空间和趋势核心，要求当日上涨且区间至少涨 5%。其余按区间涨幅选取当日涨幅不低于 3%、区间不低于 10%、成交额至少 1 亿元的强股，合计至多 4 只。手动输入可比较上涨、横盘或下跌走势。</p>
-       <p>取含本批报价在内连续 5 或 10 个交易日，逐日涨跌幅复合计算。相似度由累计走势 50%、每日涨跌节奏 35%、相邻日成交额变化 15% 组成。形态和节奏各至少 60 分，总分至少 70 分，区间同向且幅度差不超过一倍，末日大幅背离剔除。按分数展示最多 10 只，成交额不等于资金净流入。</p>
+       <div id="tr-pre-guide">
+        <p>最近 5 个交易日内首次单日上涨至少 7% 即为启动日。自动参照股要求含启动日在内累计上涨至少 18%，当日上涨，按启动至今涨幅从高到低排列。自动仅比较主板股票。手动选择参照股可跨交易板，无需满足启动后累计涨幅和当日上涨条件。</p>
+        <p>参照股取启动日前的连续交易日，排除启动日及之后的涨跌。候选股取截至本批报价的近 5 或 10 日。双方窗口内单日涨幅均须低于 7%，近 5 日累计涨跌幅在 ±8% 以内，10 日窗口另要求全期在 ±12% 以内。候选股窗口日均成交额至少 1 亿元，当日涨幅低于 5%。</p>
+        <p>历史回测只看自动榜首参照股与其第一只匹配股。榜首无匹配时不顺延，手选和筛选不会改变历史记录。</p>
+       </div>
+       <p id="tr-same-guide">自动优先看本批情绪、空间和趋势核心，要求当日上涨且区间至少涨 5%。其余按区间涨幅选取当日涨幅不低于 3%、区间不低于 10%、成交额至少 1 亿元的强股，合计至多 4 只。手动输入可比较上涨、横盘或下跌走势。</p>
+       <p>各区间按逐日涨跌幅复合计算。相似度由累计走势 50%、每日涨跌节奏 35%、相邻日成交额变化 15% 组成。形态和节奏各至少 60 分，总分至少 70 分，区间同向且幅度差不超过一倍，末日大幅背离剔除。按分数展示最多 10 只，成交额不等于资金净流入。</p>
        <p>同交易板分别比较主板、创业板、科创板、北交所。同行业按当前行情的行业分类。剔除自身、风险警示、停牌、异常报价和历史缺失。封板可作对照，不能据此判断能成交。未做公告终检，结果不会写入执行计划。</p>
       </details></section>`;
     $('#tr-search').value=typed;
@@ -157,7 +213,7 @@ const TrendPanel = (() => {
     message();
     try{
       if(!tag)throw Error('行情目录尚未就绪');
-      const payload={id,period,code:manual,filters};
+      const payload={id,mode,period,code:manual,filters};
       if(!worker || tag!==refTag){
         const ref=await ppReference(tag);
         if(!pending())return;
@@ -170,7 +226,7 @@ const TrendPanel = (() => {
         const {roles,details,cores,focus}=analysis;
         payload.frame={date,at,phase,previous,closedVerified,quotes,analysis:{roles,details,cores,focus},cloud:{days:cloud?.days}};
       }
-      worker??=new Worker(new URL('static/live/trend.js?v=05563f8a4841',document.baseURI));
+      worker??=new Worker(new URL('static/live/trend.js?v=7f44d78773be',document.baseURI));
       worker.onmessage=({data})=>{
         if(data.id!==id||!pending())return;
         clearTimeout(timer);
@@ -191,7 +247,8 @@ const TrendPanel = (() => {
     const min=Math.min(...series.flat()),max=Math.max(...series.flat());
     const unit=Math.max(.1,Math.ceil((max-min)*2.5)/10);
     const lo=Math.floor(min/unit)*unit,hi=Math.max(lo+unit,Math.ceil(max/unit)*unit);
-    const w=mini?110:550,h=mini?36:246,left=mini?3:66,right=w-(mini?3:27),top=mini?3:17,bottom=h-(mini?3:36);
+    const dual=!mini && !!a.boot && !!b;
+    const w=mini?110:550,h=mini?36:dual?271:246,left=mini?3:66,right=w-(mini?3:27),top=mini?3:17,bottom=mini?h-3:210;
     const x=i=>left+(right-left)*i/period,y=v=>bottom-(v-lo)*(bottom-top)/(hi-lo);
     let guides='',paths='';
     for(let i=0;i<=6;i++){
@@ -200,8 +257,12 @@ const TrendPanel = (() => {
       guides+=`<path d="M${left} ${y(v)}H${right}" stroke="${Math.abs(v)<.001?'#92a5a1':'#eae6dc'}" stroke-dasharray="${Math.abs(v)<.001?'5 4':'2 3'}"/>`;
       if(!mini)guides+=`<text x="55" y="${y(v)+5}" text-anchor="end">${fmt(+v.toFixed(2),unit%1?1:0)}%</text>`;
     }
-    if(!mini)result.dates.forEach((d,i)=>{
-      if(period===5||i%2===1)guides+=`<text x="${x(i+1)}" y="${h-5}" text-anchor="middle">${shortDate(d)}</text>`;
+    if(!mini)(dual?[a.boot.dates,result.dates]:[a.boot?.dates||result.dates]).forEach((dates,k)=>{
+      const y=241+k*25;
+      if(a.boot)guides+=`<text x="66" y="${y}" fill="${paint[k]}" text-anchor="middle">${k?'候选':'参照'}</text>`;
+      dates.forEach((d,i)=>{
+        if(period===5||i%2===1)guides+=`<text x="${x(i+1)}" y="${y}" fill="${paint[k]}" text-anchor="middle">${shortDate(d)}</text>`;
+      });
     });
     series.forEach((s,k)=>{
       const d=s.map((v,i)=>(i?'L':'M')+fmt(x(i))+' '+fmt(y(v))).join(' ');
@@ -213,12 +274,12 @@ const TrendPanel = (() => {
     });
     return `<svg viewBox="0 0 ${w} ${h}" class="${mini?'tr-mini':'tr-graph'}" ${mini?'aria-hidden="true"':'role="img" aria-label="累计涨跌幅走势对比"'}>${mini?'':'<defs><linearGradient id="tr-fill" x2="0" y2="1"><stop stop-color="#157469" stop-opacity=".14"/><stop offset="1" stop-color="#157469" stop-opacity=".01"/></linearGradient></defs>'}${guides+paths}${mini?'':'<path class="tr-marker" stroke="#a5957b" stroke-width="1.2" stroke-dasharray="3 5"/>'}</svg>`;
   }
-  function card({stock:s,rows}){
+  function card({stock:s,rows},i){
     const match=rows[0]?.stock;
     return `<button data-tr-anchor="${s.code}" aria-pressed="${s.code===anchor}">
-      <small>${esc(s.role)}</small>
+      <small>${s.boot?`#${i+1} · ${shortDate(s.boot.date)} 启动 ${sign(s.boot.gain,pct(s.boot.gain,1))}`:esc(s.role)}</small>
       <div class="tr-pair"><b>${esc(s.name)}</b>${plot(s,null,true)}</div>
-      <div class="tr-pair"><span>${period} 日 ${sign(s.gain,pct(s.gain,1))}</span><small>${rows.length?rows.length+' 只相似':'暂无匹配'}</small></div>
+      <div class="tr-pair"><span>${s.boot?'前':'近'}${period} 日 ${sign(s.gain,pct(s.gain,1))}</span><small>${rows.length?rows.length+' 只相似':'暂无匹配'}</small></div>
       ${match?`<div class="tr-reco">最像 · ${esc(match.name)}　${fmt(rows[0].score,1)} 分</div>`:''}</button>`;
   }
   const lockNote=s=>s.blocked?'<em>封板或无卖盘</em>':'';
@@ -227,7 +288,8 @@ const TrendPanel = (() => {
     const cards=[a,b].filter(Boolean).map((s,k)=>`
       <div ${k?'':'id="tr-reference"'} class="tr-stock">
         <div><i style="background:${paint[k]}"></i>${stock(s.code)} <small>${esc(s.code)}</small></div>
-        <span>${k?'相似股':'参照股'} · ${esc(s.industry||s.board)} ${lockNote(s)}</span>
+        <span>${k?'相似股':'参照股'} · ${esc(s.industry||s.board)} ${s.boot?'':lockNote(s)}</span>
+        ${a.boot?`<div class="tr-dates" style="color:${paint[k]}">${k?'现期':'启动前'} · ${shortDate((s.boot?.dates||result.dates)[0])} – ${shortDate((s.boot?.dates||result.dates).at(-1))}</div>`:''}
         <div><strong>${fmt(s.price)}</strong> ${sign(s.pct)} <span>${period}日 ${sign(s.gain,pct(s.gain,1))}</span></div>
       </div>`).join('');
     let foot='';
@@ -237,19 +299,20 @@ const TrendPanel = (() => {
       const delta=Math.abs(gap)<.05?'区间涨跌幅接近':esc(b.name)+'区间涨跌幅比参照股'+(gap>0?'高':'低')+fmt(Math.abs(gap),1)+' 个百分点';
       foot=`<div class="tr-scores">${[['累计走势',m.shape],['涨跌节奏',m.rhythm],['成交额变化',m.activity]].map(([k,v])=>`<div><span>${k}<b>${fmt(v,1)}</b></span><i style="width:${fmt(v)}%"></i></div>`).join('')}</div>
         <p class="tr-insight">${period} 天中有 ${same} 天涨跌方向一致，${delta}。${b.blocked?'快照未确认可用卖盘，仅供对照。':''}</p>
-        <button class="tr-link" data-tr-use="${b.code}">改用${esc(b.name)}作参照 ↗</button>`;
+        ${a.boot?'':`<button class="tr-link" data-tr-use="${b.code}">改用${esc(b.name)}作参照 ↗</button>`}`;
     }
     chartReadout=idx=> {
       const date=result.dates[idx];
       const pair=[a,b].filter(Boolean).map((s,k)=>
-        `<b style="color:${paint[k]}">${esc(s.name)} ${pct(s.series[idx],1)}</b>`).join('　');
-      $('#tr-readout').innerHTML=shortDate(date)+'　'+pair;
+        `<b style="color:${paint[k]}">${a.boot?shortDate(s.boot?.dates[idx]||date)+' ':''}${esc(s.name)} ${pct(s.series[idx],1)}</b>`).join('　');
+      $('#tr-readout').innerHTML=a.boot?pair:shortDate(date)+'　'+pair;
       const guide=$('#tr-chart .tr-graph .tr-marker');
       const left=66+457*(idx+1)/period;
       guide.setAttribute('d','M'+left+' 14 V214');
     };
     return `<section class="tr-compare card"  id="tr-chart" data-match="${b?.code||''}">
       <div class="tr-top"><h2>走势对照</h2>${m?`<span class="tr-score">相似度 <b>${fmt(m.score,1)}</b> 分</span>`:'<small>仅显示参照股</small>'}</div>
+      ${a.boot?`<div class="tr-start"><b>${esc(a.name)}</b> ${esc(a.boot.date)} 启动，至今 ${sign(a.boot.gain,pct(a.boot.gain,1))} · 现价 ${fmt(a.boot.todayPrice)}</div>`:''}
       <div class="tr-legends">${cards}</div>
       ${plot(a,b)}
       <div id="tr-readout" class="tr-caption"></div>
@@ -268,22 +331,33 @@ const TrendPanel = (() => {
     </section>`;
   }
   function otherPeriod(){return `<button class="control" id="tr-other">改看近 ${period===5?10:5} 日</button>`}
+  function evidence(){
+    const other=!!manual||filters.sameBoard||filters.sameIndustry||
+      (anchor && anchor!==result.groups?.[0]?.stock.code);
+    trendPreEvidence(document.querySelector('#tr-validation'),mode==='pre',period,other);
+  }
   function draw(){
     if(!active()||!result)return;
     const {manual:chosen,groups,unavailable,poolSize}=result;
     const target=$('#tr-results');
+    const slot='<div id="tr-validation"></div>';
+    const fallback=mode==='pre'?'<button class="control" id="tr-same">切换到同期走势</button>':otherPeriod();
+    const empty=text=>{
+      target.innerHTML='<div class="tr-empty">'+text+'<div>'+fallback+'</div></div>'+slot;
+      evidence();
+    };
     $('#tr-count').textContent=poolSize.toLocaleString('zh-CN')+' 只量价完整 · 70 分起展示';
     if(unavailable){
       message((Z.quotes[manual]?.name||'')+' '+manual+' · '+unavailable);
-      target.innerHTML='<div class="tr-empty">当前无法比较这只股票。'+otherPeriod()+'</div>';return;
+      return empty(mode==='pre'?'可切换到同期走势，继续比较这只股票。':'当前无法比较这只股票。');
     }
-    const group=chosen||groups.find(g=>g.stock.code===anchor)||groups.find(g=>g.rows.length)||groups[0];
-    if(!group){target.innerHTML='<div class="tr-empty">当前没有符合强势条件的参照股，可以输入股票手动查找。</div>';return}
+    const group=chosen||groups.find(g=>g.stock.code===anchor)||(mode==='same'&&groups.find(g=>g.rows.length))||groups[0];
+    if(!group)return empty('当前没有符合强势条件的参照股，可以输入股票手动查找。');
     anchor=group.stock.code;
     const row=group.rows.find(m=>m.stock.code===comparison)||group.rows[0];
     comparison=row?.stock.code||'';
     const options=chosen?'':`<div class="tr-anchors">${groups.map(card).join('')}</div>`;
-    target.innerHTML=options+`<div class="tr-grid">${comparisonView(group.stock,row)}${ranking(group.stock,group.rows)}</div>`;
+    target.innerHTML=options+`<div class="tr-grid">${comparisonView(group.stock,row)}${ranking(group.stock,group.rows)}</div>`+slot;
     const strip=$('.tr-anchors'),picked=strip?.querySelector('[aria-pressed=true]');
     if(picked && strip.scrollWidth>strip.clientWidth){
       const offset=picked.getBoundingClientRect().left-strip.getBoundingClientRect().left;
@@ -306,6 +380,7 @@ const TrendPanel = (() => {
       if(!['ArrowLeft','ArrowRight'].includes(e.key))return;
       e.preventDefault();idx=Math.min(period-1,Math.max(0,idx+(e.key==='ArrowLeft'?-1:1)));chartReadout(idx);
     });
+    evidence();
   }
   document.addEventListener('click',e=>{
     const el=e.target.closest('button');
@@ -314,6 +389,10 @@ const TrendPanel = (() => {
     if(!e.target.closest('.tr-input'))closeList();
     if(!el)return;
     const d=el.dataset;
+    if(el.id==='tr-backtest'){
+      $('#tr-validation')?.scrollIntoView({block:'start'});
+      return;
+    }
     if(el.id==='tr-submit')return submit();
     if(el.id==='tr-retry')return open();
     if(d.trMatch){
@@ -324,6 +403,8 @@ const TrendPanel = (() => {
     if(d.trAnchor){anchor=d.trAnchor;comparison='';draw();return}
     if(el.id==='tr-auto'){
       manual=anchor=typed='';$('#tr-search').value='';message();
+    }else if(d.trMode||el.id==='tr-same'){
+      mode=d.trMode||'same';anchor='';
     }else if(d.trPeriod||el.id==='tr-other'){
       period=+d.trPeriod||(period===5?10:5);anchor='';
     }else if(d.trFilter){

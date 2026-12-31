@@ -337,3 +337,33 @@ dialog .icon{font-size:29px;font-weight:300}
 #tr-readout{margin:12px auto 0}
 #tr-readout+small{margin-top:2px}
 @media(max-width:600px){.tr-stock>div>span:last-child{width:100%}.tr-top{gap:5px}}
+.tr-options{margin-bottom:8px}
+.tr-method{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 16px;margin-bottom:14px;font-size:14px;color:var(--mute)}
+.tr-start{background:#edf4ee;color:var(--sea);margin-top:13px;padding:8px 12px;border-radius:8px;line-height:1.65;font-size:14px}
+.tr-dates{font-size:13px;font-weight:550;font-variant-numeric:tabular-nums}
+#tr-readout b{display:inline-block}
+#tr-validation:not(:empty){margin-top:var(--gap)}
+@media(max-width:600px){
+  .tr-modes{flex:1 0 100%}
+  .tr-modes button{font-size:14px}
+  .tr-method{font-size:13px;margin-bottom:10px}
+  .tr-start{font-size:12px;padding:7px 9px;margin-top:10px}
+  .tr-dates{font-size:11px}
+}
+.tr-proof{margin-top:16px;padding:var(--p);font-variant-numeric:tabular-nums}
+.tr-proof .tr-top>span{font-size:12px;color:#8a4d2e;background:#f9e9d6;padding:4px 8px;border-radius:6px}
+.tr-proof p{font-size:13px;line-height:1.65;color:var(--mute);margin:9px 0}
+.tr-proof p:last-child{margin-bottom:0}
+.tr-proof p.tr-warn{color:#8b4428;font-weight:600}
+.tr-tabs,.tr-stats>div{display:grid;align-items:center;gap:6px}
+.tr-tabs{grid-template-columns:repeat(4,1fr);margin:14px 0}
+.tr-tabs button{padding:8px 0;border-radius:8px;background:#eeeee8;color:var(--ink);font-size:14px;min-height:38px}
+.tr-tabs button[aria-pressed=true]{background:var(--ink);color:white}
+.tr-stats>div{grid-template-columns:1.2fr 1fr 1fr;border-bottom:1px solid var(--stroke);padding:9px 0;font-size:14px}
+.tr-stats>div:first-child{color:var(--mute);font-size:13px}
+.tr-stats>div:nth-child(3){color:var(--sea);font-weight:650}
+.tr-stats b{text-align:right}.tr-stats small{font-weight:400}
+@media(max-width:480px){.tr-stats small{display:block}.tr-stats>div{font-size:13px}.tr-stats>div:first-child{font-size:12px}}
+#tr-backtest{padding:9px 11px;background:#f7ebda;color:#7c452c;border-radius:8px;margin:0 0 12px;text-align:left;font-size:13px;line-height:1.55}
+#tr-backtest b{white-space:nowrap;margin-left:3px}
+#tr-validation{scroll-margin-top:90px}
