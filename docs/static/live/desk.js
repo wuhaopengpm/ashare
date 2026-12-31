@@ -28,6 +28,314 @@ const route=()=>location.hash.slice(1)||'home';
 if('serviceWorker' in navigator && window.isSecureContext){
  navigator.serviceWorker.register('./sw.js',{scope:'./',updateViaCache:'none'}).catch(()=>{});
 }
+// Reference and matches stay in this tab and never enter a trading plan.
+const TrendPanel = (() => {
+  let chartReadout, worker, job=0, timer, refTag='', currentFrame=null, previousRun='', result=null;
+  let period=10, manual='', anchor='', comparison='', directory=[], typed='', focusIndex=-1;
+  const filters={sameBoard:false,sameIndustry:false};
+  const normal=s=>String(s??'').normalize('NFKC').trim().replace(/\s/g,'').toUpperCase();
+  const active=()=>route()==='trend' && !!$('#tr-results');
+  const state=()=>[period,manual,filters.sameBoard,filters.sameIndustry].join('/');
+  const stamp=()=>at?'历史回放':!navigator.onLine?'离线快照':Z.date<officeClock().slice(0,10)?'历史快照':
+    Z.closedVerified?'核验收盘':Z.phase==='closed'?'收盘待核':(ppError||studyIssue||Date.now()-Date.parse(Z.at)>180000)?'延迟快照':'盘中快照';
+  function controls(){
+    $('#tr-auto').setAttribute('aria-pressed',String(!manual));
+    for(const el of main.querySelectorAll('[data-tr-period]'))
+      el.setAttribute('aria-pressed',String(period===+el.dataset.trPeriod));
+    for(const el of main.querySelectorAll('[data-tr-filter]'))
+      el.setAttribute('aria-pressed',String(filters[el.dataset.trFilter==='board'?'sameBoard':'sameIndustry']));
+    $('#tr-asof').textContent=stamp()+' · '+Z.at.slice(0,19).replace('T',' ')+' 北京时间';
+  }
+  function setup(){
+    main.innerHTML=`<section id="tr" class="tr">
+      <div class="tr-heading"><div><h1>趋势选股</h1><small id="tr-asof"></small></div>
+      <div class="tr-tools">
+        <button id="tr-auto">自动跟踪强势股</button>
+        <div class="tr-input">
+          <input type="search" id="tr-search" placeholder="股票代码或简称" aria-label="自选参照股票代码或简称" autocomplete="off" enterkeyhint="search" aria-controls="tr-found" aria-expanded="false">
+          <button id="tr-submit">找相似</button><div id="tr-found" hidden></div>
+        </div>
+      </div></div>
+      <div id="tr-message" role="status" hidden></div>
+      <div class="tr-options"><div class="tr-seg" aria-label="对比周期">
+        <button data-tr-period="5">近 5 日</button><button data-tr-period="10">近 10 日</button></div>
+        <button data-tr-filter="board">同交易板</button><button data-tr-filter="industry">同行业</button>
+        <small id="tr-count"></small>
+      </div>
+      <div id="tr-results"></div>
+      <details class="tr-guide"><summary>如何匹配 · 仅供研究，相似度不代表胜率</summary>
+       <p>自动优先看本批情绪、空间和趋势核心，要求当日上涨且区间至少涨 5%。其余按区间涨幅选取当日涨幅不低于 3%、区间不低于 10%、成交额至少 1 亿元的强股，合计至多 4 只。手动输入可比较上涨、横盘或下跌走势。</p>
+       <p>取含本批报价在内连续 5 或 10 个交易日，逐日涨跌幅复合计算。相似度由累计走势 50%、每日涨跌节奏 35%、相邻日成交额变化 15% 组成。形态和节奏各至少 60 分，总分至少 70 分，区间同向且幅度差不超过一倍，末日大幅背离剔除。按分数展示最多 10 只，成交额不等于资金净流入。</p>
+       <p>同交易板分别比较主板、创业板、科创板、北交所。同行业按当前行情的行业分类。剔除自身、风险警示、停牌、异常报价和历史缺失。封板可作对照，不能据此判断能成交。未做公告终检，结果不会写入执行计划。</p>
+      </details></section>`;
+    $('#tr-search').value=typed;
+    $('#tr-search').addEventListener('input',suggest);
+    $('#tr-search').addEventListener('keydown',keys);
+    $('#tr-search').addEventListener('focus',suggest);
+    const link=$('nav a[href="#trend"]');
+    if(link){
+      const nav=link.parentElement;
+      const delta=link.getBoundingClientRect().left-nav.getBoundingClientRect().left;
+      if(delta<0 || delta+link.offsetWidth>nav.offsetWidth)nav.scrollLeft+=delta-32;
+    }
+  }
+  function message(text=''){
+    const el=$('#tr-message'); el.textContent=text;el.hidden=!text;
+  }
+  function closeList(){
+    const list=$('#tr-found'); if(!list)return;
+    list.hidden=true; list.innerHTML=''; focusIndex=-1;
+    $('#tr-search').setAttribute('aria-expanded','false');
+  }
+  function choices(){
+    const raw=normal(typed).replace(/^(SH|SZ|BJ)(?=\d{6}$)/,'').replace(/^(\d{6})\.(SH|SZ|BJ)$/,'$1');
+    if(!raw)return [];
+    const exact=[],hits=[];
+    for(const row of directory){
+      if(row.code===raw||row.norm===raw)exact.push(row);
+      else if(hits.length<8&&(row.code.startsWith(raw)||row.norm.includes(raw)))hits.push(row);
+    }
+    return exact.length?exact:hits;
+  }
+  function suggest(){
+    typed=$('#tr-search').value;closeList();message();
+    const items=choices(),list=$('#tr-found');
+    if(!items.length)return;
+    list.innerHTML=items.map(d=>`<button data-tr-use="${d.code}"><b>${esc(d.name)}</b> ${d.code}<small>${esc(d.industry)}</small></button>`).join('');
+    list.hidden=false;$('#tr-search').setAttribute('aria-expanded','true');
+  }
+  function keys(e){
+    if(e.isComposing)return;
+    const list=[...main.querySelectorAll('#tr-found button')];
+    if(e.key==='Escape'){closeList();return}
+    if(e.key==='Enter'){e.preventDefault();submit();return}
+    if(!list.length||!['ArrowDown','ArrowUp'].includes(e.key))return;
+    e.preventDefault();focusIndex=(focusIndex+(e.key==='ArrowUp'?list.length-1:1)+list.length)%list.length;
+    list.forEach((v,i)=>v.classList.toggle('marked',i===focusIndex));
+    list[focusIndex].scrollIntoView({block:'nearest'});
+  }
+  function submit(){
+    typed=$('#tr-search').value;
+    const all=choices();
+    if(!all.length){closeList();message('未找到匹配股票，请输入六位代码或股票简称。');return}
+    if(all.length>1 && focusIndex===-1){suggest();message('找到多个匹配，请选择一只作为参照。');return}
+    use(all[focusIndex<0?0:focusIndex].code);
+  }
+  function use(code){
+    manual=code;anchor=comparison='';typed=code;
+    if(dialog.open)dialog.close();
+    if(route()!=='trend'){location.hash='trend';return}
+    $('#tr-search').value=typed;closeList();message();$('#tr-search').blur();open();
+  }
+  function reset(){
+    clearTimeout(timer); worker?.terminate();worker=null;previousRun=refTag='';currentFrame=null;result=null;
+  }
+  function fail(reason){
+    reset();
+    if(active()){
+      message(reason);
+      $('#tr-results').innerHTML='<button class="control" id="tr-retry">重新计算</button>';
+      $('#tr-count').textContent='';
+    }
+  }
+  async function open(){
+    if(!Z||route()!=='trend')return;
+    if(!active())setup();
+    controls();
+    const frame=Z,tag=ppIndex?.ref,query=state();
+    if(previousRun===query && refTag===tag && frame===currentFrame && result){draw();return}
+    if(!directory.length||frame!==currentFrame){
+      directory=Object.entries(frame.quotes).filter(([c,v])=>/^\d{6}$/.test(c)&&v?.name)
+        .map(([code,q])=>({code,name:q.name,norm:normal(q.name),industry:q.industry||''}));
+    }
+    const id=++job;
+    clearTimeout(timer);
+    const pending=()=>id===job && active() && frame===Z && query===state();
+    result=null;
+    $('#tr-count').textContent='正在比对…';
+    $('#tr-results').innerHTML='<div class="tr-wait">正在对齐交易日与量价数据…</div>';
+    message();
+    try{
+      if(!tag)throw Error('行情目录尚未就绪');
+      const payload={id,period,code:manual,filters};
+      if(!worker || tag!==refTag){
+        const ref=await ppReference(tag);
+        if(!pending())return;
+        const {days,holidays,exchangeMonths,remoteYears}=ref;
+        payload.history={days:days.map(({date,at,ticks,market_closed})=>({date,at,ticks,market_closed})),
+          holidays,exchangeMonths,remoteYears};
+      }
+      if(frame!==currentFrame || !worker){
+        const {date,at,phase,previous,closedVerified,quotes,analysis,cloud}=frame;
+        const {roles,details,cores,focus}=analysis;
+        payload.frame={date,at,phase,previous,closedVerified,quotes,analysis:{roles,details,cores,focus},cloud:{days:cloud?.days}};
+      }
+      worker??=new Worker(new URL('static/live/trend.js?v=05563f8a4841',document.baseURI));
+      worker.onmessage=({data})=>{
+        if(data.id!==id||!pending())return;
+        clearTimeout(timer);
+        if(data.result.error){fail(data.result.error);return}
+        result=data.result;previousRun=query;
+        controls();draw();
+      };
+      worker.onerror=()=>{if(pending())fail('趋势模块加载失败，请重新计算。')};
+      worker.postMessage(payload);
+      currentFrame=frame;refTag=tag;
+      timer=setTimeout(()=>{if(pending())fail('本轮计算超时，请重试。')},14000);
+    }catch{if(pending())fail('连续历史行情暂不可用，请检查网络后重试。')}
+  }
+  const paint=['#12615c','#bc592c'];
+  const shortDate=d=>esc(d.slice(5).replace('-','/'));
+  function plot(a,b,mini=false){
+    const stocks=b?[a,b]:[a], series=stocks.map(s=>[0,...s.series]);
+    const min=Math.min(...series.flat()),max=Math.max(...series.flat());
+    const unit=Math.max(.1,Math.ceil((max-min)*2.5)/10);
+    const lo=Math.floor(min/unit)*unit,hi=Math.max(lo+unit,Math.ceil(max/unit)*unit);
+    const w=mini?110:550,h=mini?36:246,left=mini?3:66,right=w-(mini?3:27),top=mini?3:17,bottom=h-(mini?3:36);
+    const x=i=>left+(right-left)*i/period,y=v=>bottom-(v-lo)*(bottom-top)/(hi-lo);
+    let guides='',paths='';
+    for(let i=0;i<=6;i++){
+      const v=lo+i*unit;
+      if(v>hi+.0001||(mini&&Math.abs(v)>.001))continue;
+      guides+=`<path d="M${left} ${y(v)}H${right}" stroke="${Math.abs(v)<.001?'#92a5a1':'#eae6dc'}" stroke-dasharray="${Math.abs(v)<.001?'5 4':'2 3'}"/>`;
+      if(!mini)guides+=`<text x="55" y="${y(v)+5}" text-anchor="end">${fmt(+v.toFixed(2),unit%1?1:0)}%</text>`;
+    }
+    if(!mini)result.dates.forEach((d,i)=>{
+      if(period===5||i%2===1)guides+=`<text x="${x(i+1)}" y="${h-5}" text-anchor="middle">${shortDate(d)}</text>`;
+    });
+    series.forEach((s,k)=>{
+      const d=s.map((v,i)=>(i?'L':'M')+fmt(x(i))+' '+fmt(y(v))).join(' ');
+      if(!mini&&!k)paths+=`<path fill="url(#tr-fill)" d="${d} L${right} ${bottom} H${left}Z"/>`;
+      paths+=`<path d="${d}" fill="none" stroke="${paint[k]}" stroke-width="${mini?2:3.6}" stroke-linecap="round" stroke-linejoin="round"/>`;
+      s.forEach((v,i)=>{
+        if(!mini&&i || i===period)paths+=`<circle cx="${x(i)}" cy="${y(v)}" r="${mini?2.6:i===period?5:3.1}" fill="${paint[k]}" stroke="#fffdf9" stroke-width="${mini?0:1.2}"/>`;
+      });
+    });
+    return `<svg viewBox="0 0 ${w} ${h}" class="${mini?'tr-mini':'tr-graph'}" ${mini?'aria-hidden="true"':'role="img" aria-label="累计涨跌幅走势对比"'}>${mini?'':'<defs><linearGradient id="tr-fill" x2="0" y2="1"><stop stop-color="#157469" stop-opacity=".14"/><stop offset="1" stop-color="#157469" stop-opacity=".01"/></linearGradient></defs>'}${guides+paths}${mini?'':'<path class="tr-marker" stroke="#a5957b" stroke-width="1.2" stroke-dasharray="3 5"/>'}</svg>`;
+  }
+  function card({stock:s,rows}){
+    const match=rows[0]?.stock;
+    return `<button data-tr-anchor="${s.code}" aria-pressed="${s.code===anchor}">
+      <small>${esc(s.role)}</small>
+      <div class="tr-pair"><b>${esc(s.name)}</b>${plot(s,null,true)}</div>
+      <div class="tr-pair"><span>${period} 日 ${sign(s.gain,pct(s.gain,1))}</span><small>${rows.length?rows.length+' 只相似':'暂无匹配'}</small></div>
+      ${match?`<div class="tr-reco">最像 · ${esc(match.name)}　${fmt(rows[0].score,1)} 分</div>`:''}</button>`;
+  }
+  const lockNote=s=>s.blocked?'<em>封板或无卖盘</em>':'';
+  function comparisonView(a,m){
+    const b=m?.stock;
+    const cards=[a,b].filter(Boolean).map((s,k)=>`
+      <div ${k?'':'id="tr-reference"'} class="tr-stock">
+        <div><i style="background:${paint[k]}"></i>${stock(s.code)} <small>${esc(s.code)}</small></div>
+        <span>${k?'相似股':'参照股'} · ${esc(s.industry||s.board)} ${lockNote(s)}</span>
+        <div><strong>${fmt(s.price)}</strong> ${sign(s.pct)} <span>${period}日 ${sign(s.gain,pct(s.gain,1))}</span></div>
+      </div>`).join('');
+    let foot='';
+    if(m){
+      const same=a.returns.filter((r,i)=>Math.sign(r)===Math.sign(b.returns[i])).length;
+      const gap=b.gain-a.gain;
+      const delta=Math.abs(gap)<.05?'区间涨跌幅接近':esc(b.name)+'区间涨跌幅比参照股'+(gap>0?'高':'低')+fmt(Math.abs(gap),1)+' 个百分点';
+      foot=`<div class="tr-scores">${[['累计走势',m.shape],['涨跌节奏',m.rhythm],['成交额变化',m.activity]].map(([k,v])=>`<div><span>${k}<b>${fmt(v,1)}</b></span><i style="width:${fmt(v)}%"></i></div>`).join('')}</div>
+        <p class="tr-insight">${period} 天中有 ${same} 天涨跌方向一致，${delta}。${b.blocked?'快照未确认可用卖盘，仅供对照。':''}</p>
+        <button class="tr-link" data-tr-use="${b.code}">改用${esc(b.name)}作参照 ↗</button>`;
+    }
+    chartReadout=idx=> {
+      const date=result.dates[idx];
+      const pair=[a,b].filter(Boolean).map((s,k)=>
+        `<b style="color:${paint[k]}">${esc(s.name)} ${pct(s.series[idx],1)}</b>`).join('　');
+      $('#tr-readout').innerHTML=shortDate(date)+'　'+pair;
+      const guide=$('#tr-chart .tr-graph .tr-marker');
+      const left=66+457*(idx+1)/period;
+      guide.setAttribute('d','M'+left+' 14 V214');
+    };
+    return `<section class="tr-compare card"  id="tr-chart" data-match="${b?.code||''}">
+      <div class="tr-top"><h2>走势对照</h2>${m?`<span class="tr-score">相似度 <b>${fmt(m.score,1)}</b> 分</span>`:'<small>仅显示参照股</small>'}</div>
+      <div class="tr-legends">${cards}</div>
+      ${plot(a,b)}
+      <div id="tr-readout" class="tr-caption"></div>
+      <small class="tr-caption">以期初为 0% · ${result.closed?'完整收盘数据':'今日为快照，量能只比较此前完整交易日'}</small>
+      ${foot}</section>`;
+  }
+  function ranking(a,rows){
+    return `<section class="tr-rank card"><div class="tr-top"><h2>相似走势 <small>${rows.length} 只</small></h2><small>点选股票切换对照</small></div>
+      ${rows.length?`<div class="tr-list">
+       <div class="tr-line tr-cols"><span>股票 / 行业</span><span>走势对照</span><span>当日</span><span>${period} 日</span><span>相似分</span></div>
+       ${rows.map(({stock:s,score})=>`<button class="tr-line" data-tr-match="${s.code}" aria-pressed="${comparison===s.code}">
+         <span><b>${esc(s.name)}</b><small>${s.code} · ${esc(s.industry||s.board)}</small>${lockNote(s)}</span>
+         <span>${plot(a,s,true)}</span>${sign(s.pct)}${sign(s.gain,pct(s.gain,1))}<strong>${fmt(score,1)}</strong>
+       </button>`).join('')}</div>`:`<div class="tr-empty"><b>暂无达标的相似股</b><p>${filters.sameIndustry||filters.sameBoard?'可取消筛选，查看其他行业或交易板。':'本期没有同时满足形态、节奏和综合分要求的股票。'}</p>
+        ${filters.sameIndustry||filters.sameBoard?'<button class="control" id="tr-clear">取消筛选</button>':otherPeriod()}</div>`}
+    </section>`;
+  }
+  function otherPeriod(){return `<button class="control" id="tr-other">改看近 ${period===5?10:5} 日</button>`}
+  function draw(){
+    if(!active()||!result)return;
+    const {manual:chosen,groups,unavailable,poolSize}=result;
+    const target=$('#tr-results');
+    $('#tr-count').textContent=poolSize.toLocaleString('zh-CN')+' 只量价完整 · 70 分起展示';
+    if(unavailable){
+      message((Z.quotes[manual]?.name||'')+' '+manual+' · '+unavailable);
+      target.innerHTML='<div class="tr-empty">当前无法比较这只股票。'+otherPeriod()+'</div>';return;
+    }
+    const group=chosen||groups.find(g=>g.stock.code===anchor)||groups.find(g=>g.rows.length)||groups[0];
+    if(!group){target.innerHTML='<div class="tr-empty">当前没有符合强势条件的参照股，可以输入股票手动查找。</div>';return}
+    anchor=group.stock.code;
+    const row=group.rows.find(m=>m.stock.code===comparison)||group.rows[0];
+    comparison=row?.stock.code||'';
+    const options=chosen?'':`<div class="tr-anchors">${groups.map(card).join('')}</div>`;
+    target.innerHTML=options+`<div class="tr-grid">${comparisonView(group.stock,row)}${ranking(group.stock,group.rows)}</div>`;
+    const strip=$('.tr-anchors'),picked=strip?.querySelector('[aria-pressed=true]');
+    if(picked && strip.scrollWidth>strip.clientWidth){
+      const offset=picked.getBoundingClientRect().left-strip.getBoundingClientRect().left;
+      if(offset+picked.offsetWidth>strip.clientWidth)strip.scrollLeft=offset;
+    }
+    const plotEl=$('.tr-graph');
+    let idx=period-1;
+    chartReadout(idx);
+    plotEl.setAttribute('tabindex','0');
+    plotEl.setAttribute('aria-label','累计涨跌幅，对照日期可用左右键切换');
+    const inspect=e=>{
+      const bounds=plotEl.getBoundingClientRect();
+      const x=((e.clientX-bounds.left)/bounds.width*550-66)/457;
+      idx=Math.max(0,Math.min(period-1,Math.round(x*period)-1));
+      chartReadout(idx);
+    };
+    plotEl.addEventListener('pointermove',inspect);
+    plotEl.addEventListener('pointerdown',inspect);
+    plotEl.addEventListener('keydown',e=>{
+      if(!['ArrowLeft','ArrowRight'].includes(e.key))return;
+      e.preventDefault();idx=Math.min(period-1,Math.max(0,idx+(e.key==='ArrowLeft'?-1:1)));chartReadout(idx);
+    });
+  }
+  document.addEventListener('click',e=>{
+    const el=e.target.closest('button');
+    if(el?.dataset.trUse){use(el.dataset.trUse);return}
+    if(!active())return;
+    if(!e.target.closest('.tr-input'))closeList();
+    if(!el)return;
+    const d=el.dataset;
+    if(el.id==='tr-submit')return submit();
+    if(el.id==='tr-retry')return open();
+    if(d.trMatch){
+      comparison=d.trMatch;draw();
+      if($('#tr-chart').getBoundingClientRect().top<0)$('#tr-chart').scrollIntoView({block:'start'});
+      return;
+    }
+    if(d.trAnchor){anchor=d.trAnchor;comparison='';draw();return}
+    if(el.id==='tr-auto'){
+      manual=anchor=typed='';$('#tr-search').value='';message();
+    }else if(d.trPeriod||el.id==='tr-other'){
+      period=+d.trPeriod||(period===5?10:5);anchor='';
+    }else if(d.trFilter){
+      const k=d.trFilter==='board'?'sameBoard':'sameIndustry';filters[k]=!filters[k];
+    }else if(el.id==='tr-clear'){filters.sameIndustry=filters.sameBoard=false}
+    else return;
+    comparison='';open();
+  });
+  window.addEventListener('hashchange',()=>{if(route()!=='trend'){job++;reset();directory=[]}});
+  return {open};
+})();
+
 let ppCached=false;
 async function ppBytes(name,tag){
  const uri=new URL('data/'+name,document.baseURI);
@@ -137,12 +445,22 @@ async function ppSaved(m){
  ppPacket=packet;
  return packet;
 }
+// Share only concurrent downloads. The worker receives a clone, never the UI's history.
+let pendingReference;
+function ppReference(tag){
+ if(pendingReference?.tag===tag)return pendingReference.promise;
+ const promise=ppRead('ref.json.gz',tag).finally(()=>{
+  if(pendingReference?.promise===promise)pendingReference=null;
+ });
+ pendingReference={tag,promise};
+ return promise;
+}
 function ppRun(m){
  if(!navigator.onLine)return Promise.reject(Error('离线，仅显示缓存'));
  if(ppLive)return ppLive;
  ppLive=(async()=>{
   const payload={};
-  if(ppRef!==m.ref)payload.ref=await ppRead('ref.json.gz',m.ref);
+  if(ppRef!==m.ref)payload.ref=await ppReference(m.ref);
   const today=officeClock().slice(0,10);
   if(ppPrior!==today+m.latest||payload.ref){
    payload.prior=[m.card,m.prior].find(d=>d?.entry_date===today&&d?.publication_status==='verified')||null;
@@ -381,7 +699,7 @@ function stockDetail(c){
  const src=[...Z.zt,...Z.zb,...Z.dt].find(s=>s.code===c);
  const x=q(c),d={first_seal:src?.first_seal,last_seal:src?.last_seal,open_count:src?.zbc,...detail(c)},f=A.focus?.[c],b=A.business?.[c],bars=Z.minutes[c]||[],p=P.items.find(i=>i.code===c),peer=A.tiers.concat(A.other_tiers).find(t=>t.strength.includes(c));
  if(!x.name)return empty('本时点无该证券有效报价。');
- return `<div class="top"><h1>${fmt(x.price)}　${sign(x.pct)}</h1>${tag(c)}${legend}</div>
+ return `<button class="tr-from-stock" data-tr-use="${esc(c)}">以${n(c)}为参照找相似股 ↗</button><div class="top"><h1>${fmt(x.price)}　${sign(x.pct)}</h1>${tag(c)}${legend}</div>
  <div class="item">${spark(c,true)}${bars.length?`<div class="flex small"><span>${bars[0][0]}</span><span>分时高 ${fmt(x.high)} · 低 ${fmt(x.low)}</span><span>${bars.at(-1)[0]}</span></div>`:''}</div>
  <div class="metrics">${box('开盘 / 昨收',fmt(x.open)+' / '+fmt(x.preclose))}${box('分时均价',fmt(x.vwap))}${box('换手率',pct(x.hs,2,false))}${box('成交额',money(x.amount))}${box('买一',fmt(x.bid),`${x.bid_size??'—'} 股`)}${box('卖一',fmt(x.ask),`${x.ask_size??'—'} 股`)}${box('大单净额',sign(x.flow,money(x.flow)),tm(x.flow_at))}${box('涨停价',fmt(x.limit))}</div>
  ${Z.phase==='auction'?note(`试撮价 ${fmt(x.indicative)} · 匹配量 ${x.matched??'—'} · 未匹配 ${x.unmatched??'—'} ${esc(x.side)}。实际开盘价待撮合。`):''}
@@ -441,7 +759,7 @@ function render(){
  const open=Array.from(main.querySelectorAll('details')).map(e=>e.open);
  const isFilter=document.activeElement?.id==='filter';
  const pos=isFilter?$('#filter').selectionStart:null;
- if(!(page==='audit'&&main.querySelector('#bench'))){
+ if(page==='trend'){TrendPanel.open()}else if(!(page==='audit'&&main.querySelector('#bench'))){
   main.innerHTML=({home:overview,tier:ladder,flow,plan:planPage,audit})[page]?.()||overview();
   main.querySelectorAll('.scroll').forEach((el,i)=>el.scrollLeft=saved[i]||0);
   main.querySelectorAll('details').forEach((el,i)=>el.open=!!open[i]);
@@ -1170,7 +1488,7 @@ function cloudState(){
  return ['收盘','午休','竞价结束'].includes(d.phase)?d.phase:'盘中行情';
 }
 function cloudStatus(){
- const label=at?'历史回放':livePage()?cloudState():route()==='close'?studyLabel():'短线回测';
+ const label=at?'历史回放':livePage()?cloudState():route()==='close'?studyLabel():route()==='trend'?'趋势选股':'短线回测';
  $('#time').textContent=at?viewTime(Z?.at):livePage()?tm(cloudData?.received):Z?.date||'';
  $('#state').textContent=label;
  $('#state').className=/待核|延迟/.test(label)?'amber':'';
